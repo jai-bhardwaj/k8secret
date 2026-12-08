@@ -59,6 +59,7 @@ struct ServicesListView: View {
         List(state.filteredServices) { svc in
             ServiceRow(service: svc)
                 .vnextRow(isSelected: state.selectedService?.id == svc.id)
+                .favouriteRow(.service, namespace: svc.namespace, name: svc.name)
                 .onTapGesture { state.selectedService = svc }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

@@ -58,6 +58,7 @@ struct DeploymentsListView: View {
         List(state.filteredDeployments) { dep in
             DeploymentRow(deployment: dep, showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedDeployment?.id == dep.id)
+                .favouriteRow(.deployment, namespace: dep.namespace, name: dep.name)
                 .onTapGesture { state.selectedDeployment = dep }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

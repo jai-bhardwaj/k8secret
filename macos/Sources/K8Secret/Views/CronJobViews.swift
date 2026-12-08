@@ -15,6 +15,7 @@ struct CronJobsListView: View {
         List(state.filteredCronJobs) { cj in
             CronJobRow(cronJob: cj, showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedCronJob?.id == cj.id)
+                .favouriteRow(.cronjob, namespace: cj.namespace, name: cj.name)
                 .onTapGesture { state.selectedCronJob = cj }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

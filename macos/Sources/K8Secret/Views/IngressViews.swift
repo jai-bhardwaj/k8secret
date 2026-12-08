@@ -15,6 +15,7 @@ struct IngressesListView: View {
         List(state.filteredIngresses) { ing in
             IngressRow(ingress: ing, showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedIngress?.id == ing.id)
+                .favouriteRow(.ingress, namespace: ing.namespace, name: ing.name)
                 .onTapGesture { state.selectedIngress = ing }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

@@ -430,3 +430,79 @@ final class PaletteFuzzyMatchTests: XCTestCase {
         XCTAssertGreaterThan(one, two)
     }
 }
+
+// MARK: - #11 · starred namespaces and resources stay at the top of their lists
+
+@MainActor
+final class FavouritesTests: XCTestCase {
+    private let context = "favourites-test-\(UUID().uuidString)"
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: Favourites.defaultsKey(for: context))
+        super.tearDown()
+    }
+
+    private func secret(_ name: String, in namespace: String = "default") -> K8sSecret {
+        K8sSecret(id: "\(namespace)/\(name)", name: name, namespace: namespace,
+                  type: "Opaque", createdAt: Date())
+    }
+
+    func testTogglingStarsAndUnstars() {
+        var f = Favourites()
+        f.toggle(.secret, namespace: "default", name: "db")
+        XCTAssertTrue(f.contains(.secret, namespace: "default", name: "db"))
+        f.toggle(.secret, namespace: "default", name: "db")
+        XCTAssertFalse(f.contains(.secret, namespace: "default", name: "db"))
+    }
+
+    func testAStarBelongsToOneKindAndNamespace() {
+        var f = Favourites()
+        f.toggle(.secret, namespace: "staging", name: "api")
+        XCTAssertFalse(f.contains(.secret, namespace: "prod", name: "api"))
+        XCTAssertFalse(f.contains(.configmap, namespace: "staging", name: "api"))
+    }
+
+    func testStarredItemsComeFirstAndKeepTheirOrder() {
+        var f = Favourites()
+        f.toggle(.namespace, namespace: "", name: "payments")
+        f.toggle(.namespace, namespace: "", name: "auth")
+        let names = ["auth-old", "payments", "default", "auth", "kube-system"]
+        let pinned = f.pinned(names, .namespace, namespace: { _ in "" }, name: { $0 })
+        XCTAssertEqual(pinned, ["payments", "auth", "auth-old", "default", "kube-system"])
+    }
+
+    func testStarsAreSavedPerCluster() {
+        let defaults = UserDefaults(suiteName: "favourites-tests-\(UUID().uuidString)")!
+        var f = Favourites()
+        f.toggle(.deployment, namespace: "web", name: "frontend")
+        f.save(for: "prod", to: defaults)
+        XCTAssertEqual(Favourites.load(for: "prod", from: defaults), f)
+        XCTAssertEqual(Favourites.load(for: "staging", from: defaults), Favourites())
+
+        f.toggle(.deployment, namespace: "web", name: "frontend")
+        f.save(for: "prod", to: defaults)
+        XCTAssertNil(defaults.object(forKey: Favourites.defaultsKey(for: "prod")),
+                     "unstarring the last item clears the saved list")
+    }
+
+    func testStarredSecretsArePinnedEvenWhileFiltering() {
+        let s = AppState()
+        s.context = context
+        s.secrets = [secret("api-key"), secret("db-password"), secret("api-token")]
+        s.toggleFavourite(.secret, namespace: "default", name: "api-token")
+
+        XCTAssertEqual(s.filteredSecrets.map(\.name), ["api-token", "api-key", "db-password"])
+        s.secretSearch = "api"
+        XCTAssertEqual(s.filteredSecrets.map(\.name), ["api-token", "api-key"])
+    }
+
+    func testStarsFollowTheContext() {
+        let s = AppState()
+        s.context = context
+        s.toggleFavourite(.namespace, name: "payments")
+        s.context = context + "-other"
+        XCTAssertFalse(s.isFavourite(.namespace, name: "payments"))
+        s.context = context
+        XCTAssertTrue(s.isFavourite(.namespace, name: "payments"))
+    }
+}

@@ -39,6 +39,7 @@ struct ConfigMapsListView: View {
             }
             .padding(.vertical, 3)
             .vnextRow(isSelected: state.selectedConfigMap?.id == cm.id)
+            .favouriteRow(.configmap, namespace: cm.namespace, name: cm.name)
             .onTapGesture { state.selectedConfigMap = cm }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(Theme.line)

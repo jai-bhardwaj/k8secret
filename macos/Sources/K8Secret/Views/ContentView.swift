@@ -942,6 +942,7 @@ struct NamespaceMenuPanel: View {
                                     }
                                     close()
                                 }
+                                .favouriteRow(.namespace, namespace: "", name: ns.name)
                                 .id(ns.id)
                             }
                         }
