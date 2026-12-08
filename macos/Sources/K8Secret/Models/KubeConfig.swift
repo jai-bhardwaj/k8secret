@@ -109,7 +109,7 @@ struct KubeConfig {
         return result
     }
 
-    private static func configPaths() -> [String] {
+    static func configPaths() -> [String] {
         if let env = ProcessInfo.processInfo.environment["KUBECONFIG"], !env.isEmpty {
             let paths = env.components(separatedBy: ":")
                 .map { $0.trimmingCharacters(in: .whitespaces) }

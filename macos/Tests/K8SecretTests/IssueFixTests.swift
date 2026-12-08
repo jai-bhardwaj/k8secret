@@ -547,16 +547,38 @@ final class PodShellTests: XCTestCase {
     }
 
     func testExecTargetsTheRightClusterNamespacePodAndContainer() throws {
-        let script = PodShell.script(kubectl: "KUBECTL", kubeconfig: nil, context: "prod",
+        let script = PodShell.script(kubectl: "KUBECTL", kubeconfig: "/k", context: "prod",
                                      namespace: "payments", pod: "api-7d9f", container: "app")
         XCTAssertTrue(script.contains("'exec' '-it' '--context' 'prod' '-n' 'payments' 'api-7d9f' '-c' 'app' '--' 'sh' '-c'"))
-        XCTAssertFalse(script.contains("KUBECONFIG"))
     }
 
     func testWithoutAContainerKubectlPicksTheDefault() {
-        let script = PodShell.script(kubectl: "k", kubeconfig: nil, context: "c",
+        let script = PodShell.script(kubectl: "k", kubeconfig: "/k", context: "c",
                                      namespace: "n", pod: "p", container: nil)
         XCTAssertTrue(script.contains("'p' '--' 'sh' '-c'"))
+    }
+
+    func testTheShellUsesTheAppsKubeconfigNotTheProfiles() throws {
+        // Terminal's profile may export its own KUBECONFIG; the script must win.
+        let script = PodShell.script(kubectl: "/usr/bin/printenv", kubeconfig: "/app/config",
+                                     context: "c", namespace: "n", pod: "p", container: nil)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-env-\(UUID().uuidString).command")
+        try script.replacingOccurrences(of: "\nclear\n", with: "\n")
+            .replacingOccurrences(of: "'/usr/bin/printenv' 'exec'", with: "printenv KUBECONFIG; : 'exec'")
+            .write(to: file, atomically: true, encoding: .utf8)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [file.path]
+        p.environment = ["KUBECONFIG": "/profile/config", "PATH": "/usr/bin:/bin"]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .components(separatedBy: "\n")
+        XCTAssertTrue(lines.contains("/app/config"))
+        XCTAssertFalse(lines.contains("/profile/config"))
     }
 
     func testTheAppsKubeconfigIsCarriedOver() {
@@ -578,7 +600,7 @@ final class PodShellTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
 
         let context = "it's $(touch /tmp/pwned) `id`; rm -rf ~"
-        let args = try run(PodShell.script(kubectl: fake.path, kubeconfig: nil, context: context,
+        let args = try run(PodShell.script(kubectl: fake.path, kubeconfig: "/k", context: context,
                                            namespace: "n s", pod: "p", container: "c"))
         XCTAssertEqual(args, ["exec", "-it", "--context", context, "-n", "n s", "p", "-c", "c",
                               "--", "sh", "-c", PodShell.remoteShell])

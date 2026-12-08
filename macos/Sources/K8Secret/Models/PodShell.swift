@@ -12,7 +12,7 @@ enum PodShell {
     /// Prefer bash, fall back to sh: plenty of images (alpine, distroless-debug) have no bash.
     static let remoteShell = "command -v bash >/dev/null 2>&1 && exec bash || exec sh"
 
-    static func script(kubectl: String, kubeconfig: String?, context: String,
+    static func script(kubectl: String, kubeconfig: String, context: String,
                        namespace: String, pod: String, container: String?) -> String {
         var exec = [kubectl, "exec", "-it", "--context", context, "-n", namespace, pod]
         if let container, !container.isEmpty { exec += ["-c", container] }
@@ -23,9 +23,10 @@ enum PodShell {
         title += " · \(namespace) · \(context)"
 
         var lines = ["#!/bin/sh", "rm -f \"$0\""]
-        if let kubeconfig, !kubeconfig.isEmpty {
-            lines.append("export KUBECONFIG=\(quote(kubeconfig))")
-        }
+        // Always pinned to the files the app itself read. Left unset, Terminal's
+        // shell profile could export a different KUBECONFIG in which the same
+        // context name points at another cluster.
+        lines.append("export KUBECONFIG=\(quote(kubeconfig))")
         lines += [
             "clear",
             "printf '%s\\n\\n' \(quote("Shell in " + title))",
@@ -43,7 +44,7 @@ enum PodShell {
     @MainActor
     static func open(context: String, namespace: String, pod: String, container: String?) throws {
         let body = script(kubectl: PortForwardManager.resolveKubectl(),
-                          kubeconfig: ProcessInfo.processInfo.environment["KUBECONFIG"],
+                          kubeconfig: KubeConfig.configPaths().joined(separator: ":"),
                           context: context, namespace: namespace, pod: pod, container: container)
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("k8secret-shell-\(UUID().uuidString).command")
