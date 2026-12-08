@@ -278,3 +278,100 @@ final class DeploymentIdentityTests: XCTestCase {
                           "two pods of the same deployment are still different pods")
     }
 }
+
+// MARK: - #10 · a retried port forward should come back on the same port
+
+/// Retrying a forward — automatically after a disconnect, or with the Retry
+/// button after a failure — picked a fresh random port, so every open tab,
+/// bookmark and client pointed at the old one broke.
+@MainActor
+final class PortForwardRetryPortTests: XCTestCase {
+
+    /// Holds a loopback port open, the way another process would.
+    private final class Listener {
+        let fd: Int32
+        let port: Int
+
+        init?() {
+            fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+            guard fd >= 0 else { return nil }
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0, listen(fd, 1) == 0 else { close(fd); return nil }
+            var out = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &out) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            }
+            port = Int(UInt16(bigEndian: out.sin_port))
+        }
+
+        func stop() { close(fd) }
+    }
+
+    func testAPortSomeoneIsListeningOnIsNotFree() throws {
+        let listener = try XCTUnwrap(Listener())
+        XCTAssertFalse(PortForwardManager.isPortFree(listener.port))
+        listener.stop()
+        XCTAssertTrue(PortForwardManager.isPortFree(listener.port),
+                      "a released port should be usable again straight away")
+    }
+
+    func testOutOfRangePortsAreNeverFree() {
+        XCTAssertFalse(PortForwardManager.isPortFree(0))
+        XCTAssertFalse(PortForwardManager.isPortFree(70000))
+    }
+
+    func testARetryReusesThePreviousPortWhenItIsStillFree() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        let port = listener.port
+        listener.stop()
+
+        mgr.rememberPort(port, context: "colima", namespace: "jobs",
+                         target: "svc/dashboard", remotePort: 3000)
+
+        XCTAssertEqual(mgr.preferredLocalPort(context: "colima", namespace: "jobs",
+                                              target: "svc/dashboard", remotePort: 3000),
+                       port)
+    }
+
+    /// Reusing a port something else has taken would make the retry fail for
+    /// a reason that has nothing to do with the original disconnect.
+    func testARetryMovesOnWhenThePreviousPortHasBeenTaken() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        defer { listener.stop() }
+
+        mgr.rememberPort(listener.port, context: "colima", namespace: "jobs",
+                         target: "svc/busy", remotePort: 3000)
+
+        let chosen = mgr.preferredLocalPort(context: "colima", namespace: "jobs",
+                                            target: "svc/busy", remotePort: 3000)
+        XCTAssertNotEqual(chosen, listener.port)
+        XCTAssertGreaterThan(chosen, 0)
+    }
+
+    /// The remembered port is per target: forwarding another service, or the
+    /// same one in another cluster, must not inherit it.
+    func testTheRememberedPortBelongsToOneTarget() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        let port = listener.port
+        listener.stop()
+
+        mgr.rememberPort(port, context: "staging", namespace: "web",
+                         target: "svc/api", remotePort: 80)
+
+        XCTAssertNotEqual(mgr.preferredLocalPort(context: "prod", namespace: "web",
+                                                 target: "svc/api", remotePort: 80),
+                          port)
+    }
+}

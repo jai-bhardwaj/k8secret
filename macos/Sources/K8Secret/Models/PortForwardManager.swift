@@ -78,6 +78,42 @@ final class PortForwardManager {
     private(set) var forwards: [PortForward] = []
     private var processes: [UUID: Process] = [:]
 
+    /// The local port each target was last forwarded on, keyed like `pathKey`.
+    ///
+    /// A retry — automatic after a disconnect, or the Retry button after a
+    /// failure — used to land on a fresh random port, which broke every open
+    /// tab, bookmark and client config pointed at the old one (issue #10). The
+    /// port outlives the forward itself because Retry stops the failed forward
+    /// before starting the new one.
+    private var lastLocalPorts: [String: Int] = [:]
+
+    private static func portKey(context: String, namespace: String,
+                                target: String, remotePort: Int) -> String {
+        "\(context)|\(namespace)|\(target)|\(remotePort)"
+    }
+
+    /// The port to forward a target on: the one it used last time if nothing
+    /// else has taken it since, otherwise a fresh one.
+    func preferredLocalPort(context: String, namespace: String, target: String, remotePort: Int) -> Int {
+        let key = Self.portKey(context: context, namespace: namespace,
+                               target: target, remotePort: remotePort)
+        if let previous = lastLocalPorts[key], Self.isPortFree(previous) {
+            return previous
+        }
+        return findFreePort()
+    }
+
+    func rememberPort(_ port: Int, context: String, namespace: String,
+                      target: String, remotePort: Int) {
+        lastLocalPorts[Self.portKey(context: context, namespace: namespace,
+                                    target: target, remotePort: remotePort)] = port
+    }
+
+    private func rememberPort(_ port: Int, for fwd: PortForward) {
+        rememberPort(port, context: fwd.context, namespace: fwd.namespace,
+                     target: fwd.target, remotePort: fwd.remotePort)
+    }
+
     /// Remembered landing paths, keyed by cluster + namespace + target + port.
     ///
     /// The path is a property of the service, not of one tunnel: the dashboard
@@ -118,7 +154,8 @@ final class PortForwardManager {
 
     /// Start a port forward to a service
     func forwardService(context: String, namespace: String, serviceName: String, remotePort: Int) {
-        let localPort = findFreePort()
+        let localPort = self.preferredLocalPort(context: context, namespace: namespace,
+                                                target: "svc/\(serviceName)", remotePort: remotePort)
         let pf = PortForward(
             context: context,
             namespace: namespace,
@@ -149,7 +186,8 @@ final class PortForwardManager {
 
     /// Start a port forward to a pod
     func forwardPod(context: String, namespace: String, podName: String, remotePort: Int) {
-        let localPort = findFreePort()
+        let localPort = self.preferredLocalPort(context: context, namespace: namespace,
+                                                target: "pod/\(podName)", remotePort: remotePort)
         let pf = PortForward(
             context: context,
             namespace: namespace,
@@ -247,6 +285,7 @@ final class PortForwardManager {
                         if let actualPort = Int(portStr) {
                             if let idx = self.forwards.firstIndex(where: { $0.id == id }) {
                                 self.forwards[idx].localPort = actualPort
+                                self.rememberPort(actualPort, for: self.forwards[idx])
                             }
                         }
                     }
@@ -277,8 +316,15 @@ final class PortForwardManager {
                 guard let self else { return }
                 if output.contains("error") || output.contains("unable") {
                     if let idx = self.forwards.firstIndex(where: { $0.id == id }) {
-                        self.forwards[idx].status = .failed
                         self.forwards[idx].error = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // Only a forward that never came up has failed. Once it
+                        // has been up, an error is a dropped connection: kubectl
+                        // either carries on or exits, and the termination handler
+                        // reconnects. Marking it failed here is what stopped
+                        // disconnects from ever being retried.
+                        if self.forwards[idx].status == .starting {
+                            self.forwards[idx].status = .failed
+                        }
                     }
                 }
             }
@@ -315,11 +361,10 @@ final class PortForwardManager {
                     // Re-check it wasn't manually stopped during the delay
                     if let idx2 = self.forwards.firstIndex(where: { $0.id == id }),
                        self.forwards[idx2].status == .reconnecting {
-                        // Claim a fresh local port: something else may well have
-                        // taken the old one while we were backing off, and reusing
-                        // it makes the retry fail for a reason unrelated to the
-                        // original disconnect.
-                        let retryPort = self.findFreePort()
+                        // Come back on the same port so open tabs and clients keep
+                        // working — unless something else took it while we were
+                        // backing off, in which case a fresh one beats failing.
+                        let retryPort = Self.isPortFree(fwd.localPort) ? fwd.localPort : self.findFreePort()
                         self.forwards[idx2].localPort = retryPort
                         self.startProcess(for: id, context: fwd.context, namespace: fwd.namespace,
                                          target: fwd.target, localPort: retryPort, remotePort: fwd.remotePort)
@@ -334,6 +379,10 @@ final class PortForwardManager {
             }
         }
 
+        if let fwd = forwards.first(where: { $0.id == id }) {
+            rememberPort(localPort, for: fwd)
+        }
+
         do {
             try process.run()
             processes[id] = process
@@ -343,6 +392,31 @@ final class PortForwardManager {
                 forwards[idx].error = error.localizedDescription
             }
         }
+    }
+
+    /// Whether a local port can be listened on right now. SO_REUSEADDR matches
+    /// kubectl's own listener, so a port the previous tunnel just released —
+    /// with connections still in TIME_WAIT — counts as free, as it is to kubectl.
+    nonisolated static func isPortFree(_ port: Int) -> Bool {
+        guard (1...65535).contains(port) else { return false }
+        let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        var reuse: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(port).bigEndian
+        addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return bound == 0
     }
 
     private func findFreePort() -> Int {
