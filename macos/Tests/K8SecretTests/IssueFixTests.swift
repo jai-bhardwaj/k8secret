@@ -278,3 +278,331 @@ final class DeploymentIdentityTests: XCTestCase {
                           "two pods of the same deployment are still different pods")
     }
 }
+
+// MARK: - #10 · a retried port forward should come back on the same port
+
+/// Retrying a forward — automatically after a disconnect, or with the Retry
+/// button after a failure — picked a fresh random port, so every open tab,
+/// bookmark and client pointed at the old one broke.
+@MainActor
+final class PortForwardRetryPortTests: XCTestCase {
+
+    /// Holds a loopback port open, the way another process would.
+    private final class Listener {
+        let fd: Int32
+        let port: Int
+
+        init?() {
+            fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+            guard fd >= 0 else { return nil }
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0, listen(fd, 1) == 0 else { close(fd); return nil }
+            var out = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &out) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            }
+            port = Int(UInt16(bigEndian: out.sin_port))
+        }
+
+        func stop() { close(fd) }
+    }
+
+    func testAPortSomeoneIsListeningOnIsNotFree() throws {
+        let listener = try XCTUnwrap(Listener())
+        XCTAssertFalse(PortForwardManager.isPortFree(listener.port))
+        listener.stop()
+        XCTAssertTrue(PortForwardManager.isPortFree(listener.port),
+                      "a released port should be usable again straight away")
+    }
+
+    func testOutOfRangePortsAreNeverFree() {
+        XCTAssertFalse(PortForwardManager.isPortFree(0))
+        XCTAssertFalse(PortForwardManager.isPortFree(70000))
+    }
+
+    func testARetryReusesThePreviousPortWhenItIsStillFree() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        let port = listener.port
+        listener.stop()
+
+        mgr.rememberPort(port, context: "colima", namespace: "jobs",
+                         target: "svc/dashboard", remotePort: 3000)
+
+        XCTAssertEqual(mgr.preferredLocalPort(context: "colima", namespace: "jobs",
+                                              target: "svc/dashboard", remotePort: 3000),
+                       port)
+    }
+
+    /// Reusing a port something else has taken would make the retry fail for
+    /// a reason that has nothing to do with the original disconnect.
+    func testARetryMovesOnWhenThePreviousPortHasBeenTaken() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        defer { listener.stop() }
+
+        mgr.rememberPort(listener.port, context: "colima", namespace: "jobs",
+                         target: "svc/busy", remotePort: 3000)
+
+        let chosen = mgr.preferredLocalPort(context: "colima", namespace: "jobs",
+                                            target: "svc/busy", remotePort: 3000)
+        XCTAssertNotEqual(chosen, listener.port)
+        XCTAssertGreaterThan(chosen, 0)
+    }
+
+    /// The remembered port is per target: forwarding another service, or the
+    /// same one in another cluster, must not inherit it.
+    func testTheRememberedPortBelongsToOneTarget() throws {
+        let mgr = PortForwardManager.shared
+        let listener = try XCTUnwrap(Listener())
+        let port = listener.port
+        listener.stop()
+
+        mgr.rememberPort(port, context: "staging", namespace: "web",
+                         target: "svc/api", remotePort: 80)
+
+        XCTAssertNotEqual(mgr.preferredLocalPort(context: "prod", namespace: "web",
+                                                 target: "svc/api", remotePort: 80),
+                          port)
+    }
+}
+
+// MARK: - #8 · the ⌘K palette should forgive typos
+
+final class PaletteFuzzyMatchTests: XCTestCase {
+
+    private func matches(_ query: String, _ name: String) -> Bool {
+        FuzzyMatch.score(query, in: name) != nil
+    }
+
+    func testTyposStillFindTheResource() {
+        XCTAssertTrue(matches("paymnets", "payments-api"))    // swapped letters
+        XCTAssertTrue(matches("api-gatway", "api-gateway"))  // dropped letter
+        XCTAssertTrue(matches("redsi", "redis-master"))      // swap at the end
+        XCTAssertTrue(matches("postgras", "postgres-0"))     // wrong letter
+    }
+
+    func testLettersInOrderMatch() {
+        XCTAssertTrue(matches("pmtapi", "payments-api"))
+    }
+
+    func testUnrelatedNamesDoNotMatch() {
+        XCTAssertFalse(matches("payments", "nginx-ingress"))
+        XCTAssertFalse(matches("redis", "kafka-broker"))
+    }
+
+    func testShortQueriesAreNotTypoTolerant() {
+        // One edit from three letters matches nearly anything.
+        XCTAssertFalse(matches("xyz", "api"))
+        XCTAssertFalse(matches("dbz", "web"))
+    }
+
+    func testCaseIsIgnored() {
+        XCTAssertTrue(matches("payments", "Payments-API"))
+    }
+
+    func testEmptyQueryMatchesEverything() {
+        XCTAssertEqual(FuzzyMatch.score("", in: "anything"), 0)
+    }
+
+    func testLiteralMatchesOutrankTypoMatches() {
+        func score(_ name: String) -> Int { FuzzyMatch.score("payments", in: name) ?? -1 }
+        XCTAssertGreaterThan(score("payments"), score("payments-api"))       // exact > prefix
+        XCTAssertGreaterThan(score("payments-api"), score("legacy-payments")) // prefix > word
+        XCTAssertGreaterThan(score("legacy-payments"), score("xpayments"))    // word > substring
+        XCTAssertGreaterThan(score("xpayments"), score("p-a-y-m-e-n-t-s"))    // substring > in-order
+        XCTAssertGreaterThan(score("p-a-y-m-e-n-t-s"), score("paymnets"))     // in-order > typo
+        XCTAssertGreaterThan(score("paymnets"), -1)
+    }
+
+    func testFewerTyposRankHigher() {
+        let one = FuzzyMatch.score("kubernetes", in: "kubernetis")!
+        let two = FuzzyMatch.score("kubernetes", in: "kubernotis")!
+        XCTAssertGreaterThan(one, two)
+    }
+}
+
+// MARK: - #11 · starred namespaces and resources stay at the top of their lists
+
+@MainActor
+final class FavouritesTests: XCTestCase {
+    private let context = "favourites-test-\(UUID().uuidString)"
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: Favourites.defaultsKey(for: context))
+        super.tearDown()
+    }
+
+    private func secret(_ name: String, in namespace: String = "default") -> K8sSecret {
+        K8sSecret(id: "\(namespace)/\(name)", name: name, namespace: namespace,
+                  type: "Opaque", createdAt: Date())
+    }
+
+    func testTogglingStarsAndUnstars() {
+        var f = Favourites()
+        f.toggle(.secret, namespace: "default", name: "db")
+        XCTAssertTrue(f.contains(.secret, namespace: "default", name: "db"))
+        f.toggle(.secret, namespace: "default", name: "db")
+        XCTAssertFalse(f.contains(.secret, namespace: "default", name: "db"))
+    }
+
+    func testAStarBelongsToOneKindAndNamespace() {
+        var f = Favourites()
+        f.toggle(.secret, namespace: "staging", name: "api")
+        XCTAssertFalse(f.contains(.secret, namespace: "prod", name: "api"))
+        XCTAssertFalse(f.contains(.configmap, namespace: "staging", name: "api"))
+    }
+
+    func testStarredItemsComeFirstAndKeepTheirOrder() {
+        var f = Favourites()
+        f.toggle(.namespace, namespace: "", name: "payments")
+        f.toggle(.namespace, namespace: "", name: "auth")
+        let names = ["auth-old", "payments", "default", "auth", "kube-system"]
+        let pinned = f.pinned(names, .namespace, namespace: { _ in "" }, name: { $0 })
+        XCTAssertEqual(pinned, ["payments", "auth", "auth-old", "default", "kube-system"])
+    }
+
+    func testStarsAreSavedPerCluster() {
+        let defaults = UserDefaults(suiteName: "favourites-tests-\(UUID().uuidString)")!
+        var f = Favourites()
+        f.toggle(.deployment, namespace: "web", name: "frontend")
+        f.save(for: "prod", to: defaults)
+        XCTAssertEqual(Favourites.load(for: "prod", from: defaults), f)
+        XCTAssertEqual(Favourites.load(for: "staging", from: defaults), Favourites())
+
+        f.toggle(.deployment, namespace: "web", name: "frontend")
+        f.save(for: "prod", to: defaults)
+        XCTAssertNil(defaults.object(forKey: Favourites.defaultsKey(for: "prod")),
+                     "unstarring the last item clears the saved list")
+    }
+
+    func testStarredSecretsArePinnedEvenWhileFiltering() {
+        let s = AppState()
+        s.context = context
+        s.secrets = [secret("api-key"), secret("db-password"), secret("api-token")]
+        s.toggleFavourite(.secret, namespace: "default", name: "api-token")
+
+        XCTAssertEqual(s.filteredSecrets.map(\.name), ["api-token", "api-key", "db-password"])
+        s.secretSearch = "api"
+        XCTAssertEqual(s.filteredSecrets.map(\.name), ["api-token", "api-key"])
+    }
+
+    func testStarsFollowTheContext() {
+        let s = AppState()
+        s.context = context
+        s.toggleFavourite(.namespace, name: "payments")
+        s.context = context + "-other"
+        XCTAssertFalse(s.isFavourite(.namespace, name: "payments"))
+        s.context = context
+        XCTAssertTrue(s.isFavourite(.namespace, name: "payments"))
+    }
+}
+
+// MARK: - #4 · the namespace picker says what it is and what is selected
+
+@MainActor
+final class NamespaceScopeNameTests: XCTestCase {
+    func testAllNamespacesIsSpelledOut() {
+        let s = AppState()
+        s.allNamespaces = true
+        XCTAssertEqual(s.namespaceScopeName, "All namespaces")
+    }
+
+    func testASingleNamespaceShowsItsName() {
+        let s = AppState()
+        s.allNamespaces = false
+        s.selectedNamespace = K8sNamespace(id: "payments", name: "payments", status: "Active")
+        XCTAssertEqual(s.namespaceScopeName, "payments")
+    }
+}
+
+// MARK: - #9 · open a shell in a pod
+
+final class PodShellTests: XCTestCase {
+    private func run(_ script: String) throws -> [String] {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-\(UUID().uuidString).command")
+        try script.replacingOccurrences(of: "\nclear\n", with: "\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [file.path]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the script should delete itself")
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return text.components(separatedBy: "\n").filter { !$0.isEmpty }.dropFirst().map { $0 }
+    }
+
+    func testExecTargetsTheRightClusterNamespacePodAndContainer() throws {
+        let script = PodShell.script(kubectl: "KUBECTL", kubeconfig: "/k", context: "prod",
+                                     namespace: "payments", pod: "api-7d9f", container: "app")
+        XCTAssertTrue(script.contains("'exec' '-it' '--context' 'prod' '-n' 'payments' 'api-7d9f' '-c' 'app' '--' 'sh' '-c'"))
+    }
+
+    func testWithoutAContainerKubectlPicksTheDefault() {
+        let script = PodShell.script(kubectl: "k", kubeconfig: "/k", context: "c",
+                                     namespace: "n", pod: "p", container: nil)
+        XCTAssertTrue(script.contains("'p' '--' 'sh' '-c'"))
+    }
+
+    func testTheShellUsesTheAppsKubeconfigNotTheProfiles() throws {
+        // Terminal's profile may export its own KUBECONFIG; the script must win.
+        let script = PodShell.script(kubectl: "/usr/bin/printenv", kubeconfig: "/app/config",
+                                     context: "c", namespace: "n", pod: "p", container: nil)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-env-\(UUID().uuidString).command")
+        try script.replacingOccurrences(of: "\nclear\n", with: "\n")
+            .replacingOccurrences(of: "'/usr/bin/printenv' 'exec'", with: "printenv KUBECONFIG; : 'exec'")
+            .write(to: file, atomically: true, encoding: .utf8)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [file.path]
+        p.environment = ["KUBECONFIG": "/profile/config", "PATH": "/usr/bin:/bin"]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .components(separatedBy: "\n")
+        XCTAssertTrue(lines.contains("/app/config"))
+        XCTAssertFalse(lines.contains("/profile/config"))
+    }
+
+    func testTheAppsKubeconfigIsCarriedOver() {
+        let script = PodShell.script(kubectl: "k", kubeconfig: "/a/one:/b/two", context: "c",
+                                     namespace: "n", pod: "p", container: nil)
+        XCTAssertTrue(script.contains("export KUBECONFIG='/a/one:/b/two'"))
+    }
+
+    func testHostileNamesReachKubectlIntact() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-bin-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A stand-in kubectl that prints one argument per line, so the test sees
+        // exactly the argv Terminal would hand the real one.
+        let fake = dir.appendingPathComponent("kubectl")
+        try "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n"
+            .write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        let context = "it's $(touch /tmp/pwned) `id`; rm -rf ~"
+        let args = try run(PodShell.script(kubectl: fake.path, kubeconfig: "/k", context: context,
+                                           namespace: "n s", pod: "p", container: "c"))
+        XCTAssertEqual(args, ["exec", "-it", "--context", context, "-n", "n s", "p", "-c", "c",
+                              "--", "sh", "-c", PodShell.remoteShell])
+    }
+}

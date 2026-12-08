@@ -12,7 +12,8 @@ struct ConfigMapsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "ConfigMaps",
-            subtitle: "\(state.configMaps.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))") {
+            subtitle: "\(state.configMaps.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true }) {
             // The prototype's "+ New" — only when a namespace is scoped.
             if !state.allNamespaces, state.selectedNamespace != nil {
                 Button("+ New") { creatingNew = true }
@@ -39,6 +40,7 @@ struct ConfigMapsListView: View {
             }
             .padding(.vertical, 3)
             .vnextRow(isSelected: state.selectedConfigMap?.id == cm.id)
+            .favouriteRow(.configmap, namespace: cm.namespace, name: cm.name)
             .onTapGesture { state.selectedConfigMap = cm }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(Theme.line)

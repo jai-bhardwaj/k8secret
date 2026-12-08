@@ -150,6 +150,7 @@ struct PodDetailView: View {
     private func headerActions(_ pod: K8sPod) -> some View {
         // Actions live here, in the detail header — the prototype's
         // grammar. The titlebar belongs to scope and search alone.
+        shellButton(pod)
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
@@ -166,6 +167,46 @@ struct PodDetailView: View {
         }
             .buttonStyle(Theme.DangerPill())
             .help("Delete pod")
+    }
+
+    /// Opens `kubectl exec -it` in Terminal (#9). With several containers the
+    /// button becomes a menu, since exec has to name one.
+    @ViewBuilder
+    private func shellButton(_ pod: K8sPod) -> some View {
+        let running = pod.phase == "Running"
+        let names = pod.containers.map(\.name)
+        Group {
+            if names.count > 1 {
+                Menu {
+                    ForEach(names, id: \.self) { name in
+                        Button(name) { openShell(pod, container: name) }
+                    }
+                } label: {
+                    Label("Shell", systemImage: "terminal")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            } else {
+                Button {
+                    openShell(pod, container: names.first)
+                } label: {
+                    Label("Shell", systemImage: "terminal")
+                }
+            }
+        }
+        .buttonStyle(Theme.SoftPill())
+        .disabled(!running)
+        .help(running ? "Open a shell in this pod, in Terminal" : "Only a running pod has a shell to open")
+        .accessibilityLabel("Open a shell in \(pod.name)")
+    }
+
+    private func openShell(_ pod: K8sPod, container: String?) {
+        do {
+            try PodShell.open(context: state.context, namespace: pod.namespace,
+                              pod: pod.name, container: container)
+        } catch {
+            state.showToast("Couldn't open a shell: \(error.localizedDescription)", isError: true)
+        }
     }
 
     /// The prototype's red crash-loop banner: the diagnosis, above the fold.

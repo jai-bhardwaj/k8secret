@@ -153,6 +153,9 @@ struct StatCard: View {
 struct PaneHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
+    /// Set on namespaced lists: the subtitle ("12 in payments") becomes a
+    /// button that opens the namespace picker, right where the scope is read.
+    var changeScope: (() -> Void)? = nil
     @ViewBuilder var trailing: Trailing
 
     private var titleText: some View {
@@ -163,12 +166,17 @@ struct PaneHeader<Trailing: View>: View {
             .lineLimit(1)
     }
 
+    @ViewBuilder
     private var subtitleText: some View {
-        Text(subtitle)
+        let text = Text(subtitle)
             .font(.system(size: 13))
-            .foregroundStyle(Theme.text3)
             .lineLimit(1)
             .truncationMode(.middle)
+        if let changeScope {
+            ScopeSubtitleButton(label: text, action: changeScope)
+        } else {
+            text.foregroundStyle(Theme.text3)
+        }
     }
 
     var body: some View {
@@ -197,8 +205,29 @@ struct PaneHeader<Trailing: View>: View {
 }
 
 extension PaneHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String) {
-        self.init(title: title, subtitle: subtitle) { EmptyView() }
+    init(title: String, subtitle: String, changeScope: (() -> Void)? = nil) {
+        self.init(title: title, subtitle: subtitle, changeScope: changeScope) { EmptyView() }
+    }
+}
+
+private struct ScopeSubtitleButton<Label: View>: View {
+    let label: Label
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                label
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(hovering ? Theme.text : Theme.text3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Change namespace")
     }
 }
 
@@ -267,9 +296,54 @@ struct VNextRow: ViewModifier {
     }
 }
 
+/// The star that pins a row to the top of its list (issue #11): filled when
+/// starred, offered on hover, and in the row's right-click menu. Drawn in the
+/// row's leading padding so the columns stay lined up with their headers.
+struct FavouriteRow: ViewModifier {
+    @Environment(AppState.self) private var state
+    let kind: Favourites.Kind
+    let namespace: String
+    let name: String
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let starred = state.isFavourite(kind, namespace: namespace, name: name)
+        content
+            .overlay(alignment: .leading) {
+                if starred || hovering {
+                    Button {
+                        state.toggleFavourite(kind, namespace: namespace, name: name)
+                    } label: {
+                        Image(systemName: starred ? "star.fill" : "star")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(starred ? Theme.warn : Theme.text3)
+                            .frame(width: 8, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
+                    .accessibilityLabel(starred ? "Remove \(name) from favourites" : "Add \(name) to favourites")
+                }
+            }
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button {
+                    state.toggleFavourite(kind, namespace: namespace, name: name)
+                } label: {
+                    Label(starred ? "Remove from Favourites" : "Add to Favourites",
+                          systemImage: starred ? "star.slash" : "star")
+                }
+            }
+    }
+}
+
 extension View {
     func vnextRow(isSelected: Bool, hoverKey: String? = nil) -> some View {
         modifier(VNextRow(isSelected: isSelected, hoverKey: hoverKey))
+    }
+
+    func favouriteRow(_ kind: Favourites.Kind, namespace: String, name: String) -> some View {
+        modifier(FavouriteRow(kind: kind, namespace: namespace, name: name))
     }
 
     /// Arrow-key selection for the custom lists. The native List selection is

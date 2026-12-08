@@ -4,7 +4,9 @@ import SwiftUI
 @Observable
 final class AppState {
     // Connection
-    var context: String = ""
+    var context: String = "" {
+        didSet { if context != oldValue { favourites = Favourites.load(for: context) } }
+    }
     var availableContexts: [String] = []
     var connectionState: ConnectionState = .connecting
     var k8sVersion: String = ""
@@ -68,6 +70,24 @@ final class AppState {
     var secretExportOpen = false
     var podDetailTab: PodDetailView.DetailTab = .overview
     var deploymentDetailTab: DeploymentDetailView.DetailTab = .overview
+
+    /// Starred namespaces and resources for this context, pinned to the top
+    /// of their lists (issue #11).
+    private(set) var favourites = Favourites()
+
+    /// What the namespace picker shows as the current scope.
+    var namespaceScopeName: String {
+        allNamespaces ? "All namespaces" : (selectedNamespace?.name ?? "—")
+    }
+
+    func isFavourite(_ kind: Favourites.Kind, namespace: String = "", name: String) -> Bool {
+        favourites.contains(kind, namespace: namespace, name: name)
+    }
+
+    func toggleFavourite(_ kind: Favourites.Kind, namespace: String = "", name: String) {
+        favourites.toggle(kind, namespace: namespace, name: name)
+        favourites.save(for: context)
+    }
 
     // Data
     var namespaces: [K8sNamespace] = []
@@ -264,6 +284,7 @@ final class AppState {
         if let known, !known.isEmpty {
             context = known
             loadClusterTint()
+            favourites = Favourites.load(for: known)
         }
     }
 
@@ -356,25 +377,29 @@ final class AppState {
 
     // MARK: - Filtered lists
 
+    // Every list but pods puts starred rows first; pods come and go with each
+    // rollout, so there is nothing stable to star.
+
     var filteredNamespaces: [K8sNamespace] {
-        if namespaceSearch.isEmpty { return namespaces }
-        return namespaces.filter { $0.name.localizedCaseInsensitiveContains(namespaceSearch) }
+        let list = namespaceSearch.isEmpty ? namespaces
+            : namespaces.filter { $0.name.localizedCaseInsensitiveContains(namespaceSearch) }
+        return favourites.pinned(list, .namespace, namespace: { _ in "" }, name: \.name)
     }
 
     var filteredSecrets: [K8sSecret] {
-        if secretSearch.isEmpty { return secrets }
-        return secrets.filter {
+        let list = secretSearch.isEmpty ? secrets : secrets.filter {
             $0.name.localizedCaseInsensitiveContains(secretSearch) ||
             $0.type.localizedCaseInsensitiveContains(secretSearch)
         }
+        return favourites.pinned(list, .secret, namespace: \.namespace, name: \.name)
     }
 
     var filteredDeployments: [K8sDeployment] {
-        if deploymentSearch.isEmpty { return deployments }
-        return deployments.filter {
+        let list = deploymentSearch.isEmpty ? deployments : deployments.filter {
             $0.name.localizedCaseInsensitiveContains(deploymentSearch) ||
             $0.images.joined(separator: " ").localizedCaseInsensitiveContains(deploymentSearch)
         }
+        return favourites.pinned(list, .deployment, namespace: \.namespace, name: \.name)
     }
 
     var filteredPods: [K8sPod] {
@@ -387,32 +412,33 @@ final class AppState {
     }
 
     var filteredServices: [K8sService] {
-        if serviceSearch.isEmpty { return services }
-        return services.filter {
+        let list = serviceSearch.isEmpty ? services : services.filter {
             $0.name.localizedCaseInsensitiveContains(serviceSearch) ||
             $0.type.localizedCaseInsensitiveContains(serviceSearch)
         }
+        return favourites.pinned(list, .service, namespace: \.namespace, name: \.name)
     }
 
     var filteredConfigMaps: [K8sConfigMap] {
-        if configMapSearch.isEmpty { return configMaps }
-        return configMaps.filter { $0.name.localizedCaseInsensitiveContains(configMapSearch) }
+        let list = configMapSearch.isEmpty ? configMaps
+            : configMaps.filter { $0.name.localizedCaseInsensitiveContains(configMapSearch) }
+        return favourites.pinned(list, .configmap, namespace: \.namespace, name: \.name)
     }
 
     var filteredCronJobs: [K8sCronJob] {
-        if cronJobSearch.isEmpty { return cronJobs }
-        return cronJobs.filter {
+        let list = cronJobSearch.isEmpty ? cronJobs : cronJobs.filter {
             $0.name.localizedCaseInsensitiveContains(cronJobSearch) ||
             $0.schedule.localizedCaseInsensitiveContains(cronJobSearch)
         }
+        return favourites.pinned(list, .cronjob, namespace: \.namespace, name: \.name)
     }
 
     var filteredIngresses: [K8sIngress] {
-        if ingressSearch.isEmpty { return ingresses }
-        return ingresses.filter {
+        let list = ingressSearch.isEmpty ? ingresses : ingresses.filter {
             $0.name.localizedCaseInsensitiveContains(ingressSearch) ||
             $0.rules.contains { r in r.host.localizedCaseInsensitiveContains(ingressSearch) }
         }
+        return favourites.pinned(list, .ingress, namespace: \.namespace, name: \.name)
     }
 
     /// Get metrics for a specific pod

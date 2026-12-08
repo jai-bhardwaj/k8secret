@@ -53,12 +53,14 @@ struct ServicesListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Services",
-            subtitle: "\(state.services.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.services.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter services…", text: $state.serviceSearch)
         ListColumnHeader(columns: [("Name", nil), ("Cluster IP", 92), ("Ports", 62)])
         List(state.filteredServices) { svc in
             ServiceRow(service: svc)
                 .vnextRow(isSelected: state.selectedService?.id == svc.id)
+                .favouriteRow(.service, namespace: svc.namespace, name: svc.name)
                 .onTapGesture { state.selectedService = svc }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

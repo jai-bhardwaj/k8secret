@@ -810,14 +810,23 @@ struct NamespaceScopeButton: View {
         Button {
             state.namespaceMenuOpen.toggle()
         } label: {
+            // Labelled and iconned like a control, not a caption: "namespace
+            // all" in lower case read as a breadcrumb, and people missed that
+            // it was the scope picker at all (issue #4).
             TitlebarPill(strong: true) {
-                (Text("namespace ").foregroundStyle(Theme.text2)
-                 + Text(state.allNamespaces ? "all" : (state.selectedNamespace?.name ?? "—"))
-                    .bold().foregroundStyle(Theme.text))
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(state.clusterTint.color)
+                Text("Namespace")
                     .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize()
+                Text(state.namespaceScopeName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: 150)
+                    .frame(maxWidth: 180)
                     .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
@@ -826,7 +835,9 @@ struct NamespaceScopeButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Scope every list to one namespace, or all of them")
+        .help("Choose a namespace, or show all of them")
+        .accessibilityLabel("Namespace: \(state.namespaceScopeName)")
+        .accessibilityHint("Opens the namespace picker")
     }
 }
 
@@ -942,6 +953,7 @@ struct NamespaceMenuPanel: View {
                                     }
                                     close()
                                 }
+                                .favouriteRow(.namespace, namespace: "", name: ns.name)
                                 .id(ns.id)
                             }
                         }
