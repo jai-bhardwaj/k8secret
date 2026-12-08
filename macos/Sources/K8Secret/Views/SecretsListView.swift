@@ -53,7 +53,8 @@ struct SecretsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Secrets",
-            subtitle: "\(state.secrets.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.secrets.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter secrets…", text: $state.secretSearch)
         ListColumnHeader(columns: [("Name", nil), ("Keys", 46), ("Age", 44)])
         List(state.filteredSecrets) { secret in

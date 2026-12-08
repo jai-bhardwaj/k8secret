@@ -10,7 +10,8 @@ struct IngressesListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "Ingresses",
-            subtitle: "\(state.ingresses.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.ingresses.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter ingresses…", text: $state.ingressSearch)
         List(state.filteredIngresses) { ing in
             IngressRow(ingress: ing, showNamespace: state.allNamespaces)

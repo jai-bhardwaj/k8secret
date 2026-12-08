@@ -53,7 +53,8 @@ struct PodsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Pods",
-            subtitle: "\(state.pods.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.pods.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter pods…", text: $state.podSearch)
         List(state.filteredPods) { pod in
             PodRow(pod: pod, metrics: state.metrics(for: pod.name),

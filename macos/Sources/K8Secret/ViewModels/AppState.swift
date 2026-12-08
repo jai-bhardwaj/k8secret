@@ -75,6 +75,11 @@ final class AppState {
     /// of their lists (issue #11).
     private(set) var favourites = Favourites()
 
+    /// What the namespace picker shows as the current scope.
+    var namespaceScopeName: String {
+        allNamespaces ? "All namespaces" : (selectedNamespace?.name ?? "—")
+    }
+
     func isFavourite(_ kind: Favourites.Kind, namespace: String = "", name: String) -> Bool {
         favourites.contains(kind, namespace: namespace, name: name)
     }

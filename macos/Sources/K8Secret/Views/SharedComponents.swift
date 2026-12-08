@@ -153,6 +153,9 @@ struct StatCard: View {
 struct PaneHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
+    /// Set on namespaced lists: the subtitle ("12 in payments") becomes a
+    /// button that opens the namespace picker, right where the scope is read.
+    var changeScope: (() -> Void)? = nil
     @ViewBuilder var trailing: Trailing
 
     private var titleText: some View {
@@ -163,12 +166,17 @@ struct PaneHeader<Trailing: View>: View {
             .lineLimit(1)
     }
 
+    @ViewBuilder
     private var subtitleText: some View {
-        Text(subtitle)
+        let text = Text(subtitle)
             .font(.system(size: 13))
-            .foregroundStyle(Theme.text3)
             .lineLimit(1)
             .truncationMode(.middle)
+        if let changeScope {
+            ScopeSubtitleButton(label: text, action: changeScope)
+        } else {
+            text.foregroundStyle(Theme.text3)
+        }
     }
 
     var body: some View {
@@ -197,8 +205,29 @@ struct PaneHeader<Trailing: View>: View {
 }
 
 extension PaneHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String) {
-        self.init(title: title, subtitle: subtitle) { EmptyView() }
+    init(title: String, subtitle: String, changeScope: (() -> Void)? = nil) {
+        self.init(title: title, subtitle: subtitle, changeScope: changeScope) { EmptyView() }
+    }
+}
+
+private struct ScopeSubtitleButton<Label: View>: View {
+    let label: Label
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                label
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(hovering ? Theme.text : Theme.text3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Change namespace")
     }
 }
 

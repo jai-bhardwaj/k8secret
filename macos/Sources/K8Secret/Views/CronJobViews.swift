@@ -10,7 +10,8 @@ struct CronJobsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "CronJobs",
-            subtitle: "\(state.cronJobs.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.cronJobs.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter cronjobs…", text: $state.cronJobSearch)
         List(state.filteredCronJobs) { cj in
             CronJobRow(cronJob: cj, showNamespace: state.allNamespaces)

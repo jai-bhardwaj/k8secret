@@ -506,3 +506,21 @@ final class FavouritesTests: XCTestCase {
         XCTAssertTrue(s.isFavourite(.namespace, name: "payments"))
     }
 }
+
+// MARK: - #4 · the namespace picker says what it is and what is selected
+
+@MainActor
+final class NamespaceScopeNameTests: XCTestCase {
+    func testAllNamespacesIsSpelledOut() {
+        let s = AppState()
+        s.allNamespaces = true
+        XCTAssertEqual(s.namespaceScopeName, "All namespaces")
+    }
+
+    func testASingleNamespaceShowsItsName() {
+        let s = AppState()
+        s.allNamespaces = false
+        s.selectedNamespace = K8sNamespace(id: "payments", name: "payments", status: "Active")
+        XCTAssertEqual(s.namespaceScopeName, "payments")
+    }
+}

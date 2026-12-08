@@ -53,7 +53,8 @@ struct DeploymentsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Deployments",
-            subtitle: "\(state.deployments.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))")
+            subtitle: "\(state.deployments.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter deployments…", text: $state.deploymentSearch)
         List(state.filteredDeployments) { dep in
             DeploymentRow(deployment: dep, showNamespace: state.allNamespaces)
