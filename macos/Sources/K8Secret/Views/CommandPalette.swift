@@ -23,36 +23,40 @@ struct CommandPaletteView: View {
     }
 
     private var items: [Item] {
-        let q = query.lowercased()
-        var out: [Item] = []
+        let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+        // Ranked rather than first-come: with typo tolerance a loose match can
+        // turn up before an exact one, and the exact one must still win.
+        var scored: [(item: Item, score: Int, order: Int)] = []
+        var seen = Set<String>()
 
-        func add(_ item: Item) {
-            guard out.count < 12 else { return }
-            guard !out.contains(where: { $0.id == item.id }) else { return }
-            out.append(item)
+        func consider(_ text: String, _ item: @autoclosure () -> Item) {
+            guard let score = FuzzyMatch.score(q, in: text) else { return }
+            let item = item()
+            guard seen.insert(item.id).inserted else { return }
+            scored.append((item, score, scored.count))
         }
 
         // Resources: all-namespace deployment/pod arrays; scoped others.
         if !q.isEmpty {
-            for d in state.overviewDeployments where d.name.lowercased().contains(q) {
-                add(Item(id: "dep/\(d.id)", icon: ResourceType.deployments.icon,
-                         title: d.name, subtitle: d.namespace) { s in
+            for d in state.overviewDeployments {
+                consider(d.name, Item(id: "dep/\(d.id)", icon: ResourceType.deployments.icon,
+                                      title: d.name, subtitle: d.namespace) { s in
                     await Self.jump(s, ns: d.namespace, type: .deployments) {
                         s.selectedDeployment = s.deployments.first { $0.name == d.name }
                     }
                 })
             }
-            for p in state.overviewPods where p.name.lowercased().contains(q) {
-                add(Item(id: "pod/\(p.id)", icon: ResourceType.pods.icon,
-                         title: p.name, subtitle: p.namespace) { s in
+            for p in state.overviewPods {
+                consider(p.name, Item(id: "pod/\(p.id)", icon: ResourceType.pods.icon,
+                                      title: p.name, subtitle: p.namespace) { s in
                     await Self.jump(s, ns: p.namespace, type: .pods) {
                         s.selectedPod = s.pods.first { $0.name == p.name }
                     }
                 })
             }
-            for sec in state.secrets where sec.name.lowercased().contains(q) {
-                add(Item(id: "sec/\(sec.id)", icon: ResourceType.secrets.icon,
-                         title: sec.name, subtitle: sec.namespace) { s in
+            for sec in state.secrets {
+                consider(sec.name, Item(id: "sec/\(sec.id)", icon: ResourceType.secrets.icon,
+                                        title: sec.name, subtitle: sec.namespace) { s in
                     await Self.jump(s, ns: sec.namespace, type: .secrets) {
                         if let hit = s.secrets.first(where: { $0.name == sec.name }) {
                             s.selectedSecret = hit
@@ -61,17 +65,17 @@ struct CommandPaletteView: View {
                     }
                 })
             }
-            for svc in state.services where svc.name.lowercased().contains(q) {
-                add(Item(id: "svc/\(svc.id)", icon: ResourceType.services.icon,
-                         title: svc.name, subtitle: svc.namespace) { s in
+            for svc in state.services {
+                consider(svc.name, Item(id: "svc/\(svc.id)", icon: ResourceType.services.icon,
+                                        title: svc.name, subtitle: svc.namespace) { s in
                     await Self.jump(s, ns: svc.namespace, type: .services) {
                         s.selectedService = s.services.first { $0.name == svc.name }
                     }
                 })
             }
-            for ns in state.namespaces where ns.name.lowercased().contains(q) {
-                add(Item(id: "ns/\(ns.id)", icon: "folder",
-                         title: ns.name, subtitle: "namespace") { s in
+            for ns in state.namespaces {
+                consider(ns.name, Item(id: "ns/\(ns.id)", icon: "folder",
+                                       title: ns.name, subtitle: "namespace") { s in
                     s.selectedNamespace = ns
                     await s.selectNamespace(ns)
                 })
@@ -81,19 +85,23 @@ struct CommandPaletteView: View {
         // Destinations + actions always match on empty query, filtered otherwise.
         let destinations: [(AppDestination, String)] = [(.overview, "overview"), (.events, "events")]
             + ResourceType.allCases.map { (.resource($0), $0.rawValue.lowercased()) }
-        for (dest, keyword) in destinations where q.isEmpty || keyword.contains(q) {
-            add(Item(id: "go/\(keyword)", icon: dest.icon,
-                     title: "Go to \(dest.title)", subtitle: "") { s in
+        for (dest, keyword) in destinations {
+            consider(keyword, Item(id: "go/\(keyword)", icon: dest.icon,
+                                   title: "Go to \(dest.title)", subtitle: "") { s in
                 await s.selectDestination(dest)
             })
         }
-        for ctx in state.availableContexts where ctx != state.context && (q.isEmpty || ctx.lowercased().contains(q)) {
-            add(Item(id: "ctx/\(ctx)", icon: "arrow.triangle.2.circlepath",
-                     title: "Switch context → \(ctx)", subtitle: "") { s in
+        for ctx in state.availableContexts where ctx != state.context {
+            consider(ctx, Item(id: "ctx/\(ctx)", icon: "arrow.triangle.2.circlepath",
+                               title: "Switch context → \(ctx)", subtitle: "") { s in
                 await s.switchContext(ctx)
             })
         }
-        return out
+
+        return scored
+            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }
+            .prefix(12)
+            .map(\.item)
     }
 
     @MainActor
@@ -109,6 +117,9 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
+        // Computed once per render: scoring every pod in the cluster is cheap
+        // once, but not three times.
+        let items = self.items
         VStack(spacing: 0) {
             TextField("Search resources, namespaces and actions…", text: $query)
                 .textFieldStyle(.plain)

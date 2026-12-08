@@ -375,3 +375,58 @@ final class PortForwardRetryPortTests: XCTestCase {
                           port)
     }
 }
+
+// MARK: - #8 · the ⌘K palette should forgive typos
+
+final class PaletteFuzzyMatchTests: XCTestCase {
+
+    private func matches(_ query: String, _ name: String) -> Bool {
+        FuzzyMatch.score(query, in: name) != nil
+    }
+
+    func testTyposStillFindTheResource() {
+        XCTAssertTrue(matches("paymnets", "payments-api"))    // swapped letters
+        XCTAssertTrue(matches("api-gatway", "api-gateway"))  // dropped letter
+        XCTAssertTrue(matches("redsi", "redis-master"))      // swap at the end
+        XCTAssertTrue(matches("postgras", "postgres-0"))     // wrong letter
+    }
+
+    func testLettersInOrderMatch() {
+        XCTAssertTrue(matches("pmtapi", "payments-api"))
+    }
+
+    func testUnrelatedNamesDoNotMatch() {
+        XCTAssertFalse(matches("payments", "nginx-ingress"))
+        XCTAssertFalse(matches("redis", "kafka-broker"))
+    }
+
+    func testShortQueriesAreNotTypoTolerant() {
+        // One edit from three letters matches nearly anything.
+        XCTAssertFalse(matches("xyz", "api"))
+        XCTAssertFalse(matches("dbz", "web"))
+    }
+
+    func testCaseIsIgnored() {
+        XCTAssertTrue(matches("payments", "Payments-API"))
+    }
+
+    func testEmptyQueryMatchesEverything() {
+        XCTAssertEqual(FuzzyMatch.score("", in: "anything"), 0)
+    }
+
+    func testLiteralMatchesOutrankTypoMatches() {
+        func score(_ name: String) -> Int { FuzzyMatch.score("payments", in: name) ?? -1 }
+        XCTAssertGreaterThan(score("payments"), score("payments-api"))       // exact > prefix
+        XCTAssertGreaterThan(score("payments-api"), score("legacy-payments")) // prefix > word
+        XCTAssertGreaterThan(score("legacy-payments"), score("xpayments"))    // word > substring
+        XCTAssertGreaterThan(score("xpayments"), score("p-a-y-m-e-n-t-s"))    // substring > in-order
+        XCTAssertGreaterThan(score("p-a-y-m-e-n-t-s"), score("paymnets"))     // in-order > typo
+        XCTAssertGreaterThan(score("paymnets"), -1)
+    }
+
+    func testFewerTyposRankHigher() {
+        let one = FuzzyMatch.score("kubernetes", in: "kubernetis")!
+        let two = FuzzyMatch.score("kubernetes", in: "kubernotis")!
+        XCTAssertGreaterThan(one, two)
+    }
+}
