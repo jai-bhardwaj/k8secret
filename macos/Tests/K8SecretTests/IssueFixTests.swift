@@ -524,3 +524,63 @@ final class NamespaceScopeNameTests: XCTestCase {
         XCTAssertEqual(s.namespaceScopeName, "payments")
     }
 }
+
+// MARK: - #9 · open a shell in a pod
+
+final class PodShellTests: XCTestCase {
+    private func run(_ script: String) throws -> [String] {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-\(UUID().uuidString).command")
+        try script.replacingOccurrences(of: "\nclear\n", with: "\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [file.path]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the script should delete itself")
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return text.components(separatedBy: "\n").filter { !$0.isEmpty }.dropFirst().map { $0 }
+    }
+
+    func testExecTargetsTheRightClusterNamespacePodAndContainer() throws {
+        let script = PodShell.script(kubectl: "KUBECTL", kubeconfig: nil, context: "prod",
+                                     namespace: "payments", pod: "api-7d9f", container: "app")
+        XCTAssertTrue(script.contains("'exec' '-it' '--context' 'prod' '-n' 'payments' 'api-7d9f' '-c' 'app' '--' 'sh' '-c'"))
+        XCTAssertFalse(script.contains("KUBECONFIG"))
+    }
+
+    func testWithoutAContainerKubectlPicksTheDefault() {
+        let script = PodShell.script(kubectl: "k", kubeconfig: nil, context: "c",
+                                     namespace: "n", pod: "p", container: nil)
+        XCTAssertTrue(script.contains("'p' '--' 'sh' '-c'"))
+    }
+
+    func testTheAppsKubeconfigIsCarriedOver() {
+        let script = PodShell.script(kubectl: "k", kubeconfig: "/a/one:/b/two", context: "c",
+                                     namespace: "n", pod: "p", container: nil)
+        XCTAssertTrue(script.contains("export KUBECONFIG='/a/one:/b/two'"))
+    }
+
+    func testHostileNamesReachKubectlIntact() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("podshell-bin-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A stand-in kubectl that prints one argument per line, so the test sees
+        // exactly the argv Terminal would hand the real one.
+        let fake = dir.appendingPathComponent("kubectl")
+        try "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n"
+            .write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+
+        let context = "it's $(touch /tmp/pwned) `id`; rm -rf ~"
+        let args = try run(PodShell.script(kubectl: fake.path, kubeconfig: nil, context: context,
+                                           namespace: "n s", pod: "p", container: "c"))
+        XCTAssertEqual(args, ["exec", "-it", "--context", context, "-n", "n s", "p", "-c", "c",
+                              "--", "sh", "-c", PodShell.remoteShell])
+    }
+}

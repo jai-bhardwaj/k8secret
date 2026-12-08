@@ -255,7 +255,7 @@ final class PortForwardManager {
 
     private func startProcess(for id: UUID, context: String, namespace: String,
                               target: String, localPort: Int, remotePort: Int) {
-        let kubectlPath = resolveKubectl()
+        let kubectlPath = Self.resolveKubectl()
         let process = Process()
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -449,7 +449,7 @@ final class PortForwardManager {
         return Int(UInt16(bigEndian: boundAddr.sin_port))
     }
 
-    private func resolveKubectl() -> String {
+    nonisolated static func resolveKubectl() -> String {
         let paths = [
             "/usr/local/bin/kubectl",
             "/opt/homebrew/bin/kubectl",
