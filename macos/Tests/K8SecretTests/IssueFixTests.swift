@@ -293,23 +293,29 @@ final class PortForwardRetryPortTests: XCTestCase {
         let port: Int
 
         init?() {
-            fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-            guard fd >= 0 else { return nil }
+            // Work on a local descriptor and set the stored properties last:
+            // the closures below can't capture `self` before init completes.
+            let sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+            guard sock >= 0 else { return nil }
             var addr = sockaddr_in()
             addr.sin_family = sa_family_t(AF_INET)
             addr.sin_port = 0
             addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+            // `Darwin.` because the enclosing XCTestCase inherits NSObject's
+            // bind(_:to:withKeyPath:options:), which hides the socket call here.
             let bound = withUnsafePointer(to: &addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
-            guard bound == 0, listen(fd, 1) == 0 else { close(fd); return nil }
+            guard bound == 0, listen(sock, 1) == 0 else { close(sock); return nil }
             var out = sockaddr_in()
             var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-            _ = withUnsafeMutablePointer(to: &out) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            let named = withUnsafeMutablePointer(to: &out) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) }
             }
+            guard named == 0 else { close(sock); return nil }
+            fd = sock
             port = Int(UInt16(bigEndian: out.sin_port))
         }
 
