@@ -6,6 +6,9 @@ name: Release
 # The runner has no Developer ID, so the build is ad-hoc signed, like every
 # release so far. If K8SECRET_SIGN_IDENTITY is ever needed, publish from a Mac
 # that holds the certificate instead.
+#
+# The Homebrew cask is not bumped here: set its version and sha256 (printed in
+# the Publish step) in jai-bhardwaj/homebrew-tap afterwards.
 
 on:
   workflow_dispatch:
@@ -45,23 +48,14 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::version must look like 0.7.0, got: $VERSION"; exit 1; }
 
-      # publish.sh bumps the Homebrew cask when the tap repo exists. This job's
-      # token can only write to this repository, so that step would fail after
-      # the release is already out. Stop before publishing anything instead.
-      - name: Make sure there is no Homebrew tap to bump
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh repo view jai-bhardwaj/homebrew-tap >/dev/null 2>&1; then
-            echo "::error::jai-bhardwaj/homebrew-tap exists, and this job can't update its cask. Publish from a Mac instead."
-            exit 1
-          fi
-
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
+          # This job's token can only write to this repository, so the Homebrew
+          # cask in jai-bhardwaj/homebrew-tap is bumped separately afterwards.
+          K8SECRET_SKIP_TAP: "1"
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

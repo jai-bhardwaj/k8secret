@@ -304,8 +304,12 @@ ok "Manifest live on main"
 # ---------------------------------------------------------------------------
 # Homebrew tap — bump the cask (skipped if the tap repo doesn't exist)
 # ---------------------------------------------------------------------------
+# Set K8SECRET_SKIP_TAP=1 to leave the cask alone, for a run whose token can't
+# write to the tap (the GitHub Actions release workflow bumps it separately).
 TAP_REPO="jai-bhardwaj/homebrew-tap"
-if gh repo view "$TAP_REPO" >/dev/null 2>&1; then
+if [[ -n "${K8SECRET_SKIP_TAP:-}" ]]; then
+  printf "\n    (K8SECRET_SKIP_TAP set: Homebrew cask left at its current version)\n"
+elif gh repo view "$TAP_REPO" >/dev/null 2>&1; then
   step "Bumping Homebrew cask"
   TMP_CASK="$(mktemp)"
   # Rewrite only version + sha256 so hand-edits to the cask body survive.
