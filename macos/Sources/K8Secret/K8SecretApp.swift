@@ -95,6 +95,7 @@ struct K8SecretApp: App {
         .defaultSize(width: 1100, height: 720)
         .commands {
             WindowCommands()
+            ClusterCommands()
             CommandGroup(replacing: .appInfo) {
                 Button("About K8Secret") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
@@ -197,6 +198,9 @@ struct ClusterWindow: View {
     var body: some View {
         ContentView()
             .environment(state)
+            // The menu bar's Go and Cluster commands act on the key window's
+            // cluster, so each window publishes its own state.
+            .focusedSceneValue(\.clusterState, state)
             .navigationTitle(windowTitle)
             .background(WindowConfigurator())
             .task {

@@ -79,7 +79,7 @@ struct IngressDetailView: View {
         if let ing = state.selectedIngress {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    DetailBreadcrumb(type: "ingresses")
+                    DetailBreadcrumb(type: "ingresses", namespace: ing.namespace)
                     HStack(spacing: 10) {
                         Text(ing.name)
                             .font(.system(size: 17, weight: .bold, design: .monospaced))

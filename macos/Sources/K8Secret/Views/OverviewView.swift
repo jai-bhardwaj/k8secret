@@ -6,6 +6,7 @@ import SwiftUI
 /// deployment hiding behind a namespace filter would make the summary lie.
 struct OverviewView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openWindow) private var openWindow
 
     private var deps: [K8sDeployment] { state.overviewDeployments }
     private var pods: [K8sPod] { state.overviewPods }
@@ -14,7 +15,22 @@ struct OverviewView: View {
     private var podsReadable: Bool { state.overviewLoaded && state.overviewPodsError == nil }
 
     private var depsReady: Int { deps.filter { $0.readyReplicas == $0.replicas && $0.replicas > 0 }.count }
-    private var podsRunning: Int { pods.filter { $0.phase == "Running" }.count }
+    /// Pods that are where they should be: running and not crash-looping, or
+    /// finished (a completed job pod is done, not broken). A crash-looping pod
+    /// reports phase Running between restarts, so phase alone counted it as
+    /// healthy.
+    private var podsRunning: Int { pods.filter(Self.podIsHealthy).count }
+
+    static func podIsHealthy(_ p: K8sPod) -> Bool { p.isHealthy }
+
+    /// The deployment a pod belongs to, through its ReplicaSet
+    /// (`<deployment>-<hash>`), when that deployment is in this list.
+    static func owningDeployment(of pod: K8sPod, in deps: [K8sDeployment]) -> K8sDeployment? {
+        guard pod.ownerKind == "ReplicaSet",
+              let dash = pod.ownerName.lastIndex(of: "-") else { return nil }
+        let depName = String(pod.ownerName[..<dash])
+        return deps.first { $0.name == depName && $0.namespace == pod.namespace }
+    }
 
     private struct Attention: Identifiable {
         let id: String
@@ -25,20 +41,39 @@ struct OverviewView: View {
     }
 
     private var needsAttention: [Attention] {
-        var out: [Attention] = []
-        for d in deps where d.readyReplicas < d.replicas {
-            out.append(Attention(id: "d/\(d.id)", name: d.name, namespace: d.namespace,
-                                 why: d.status == .failed ? "rollout failed"
-                                     : "\(d.readyReplicas)/\(d.replicas) ready",
-                                 type: .deployments))
+        Self.attention(deps: deps, pods: pods).map {
+            Attention(id: $0.id, name: $0.name, namespace: $0.namespace, why: $0.why, type: $0.type)
         }
-        for p in pods where p.phase != "Running" && p.phase != "Succeeded" {
-            out.append(Attention(id: "p/\(p.id)", name: p.name, namespace: p.namespace,
-                                 why: p.phase, type: .pods))
+    }
+
+    /// One row per broken thing. A pod whose deployment is already listed is
+    /// folded into that deployment's row ("2 pods crash-looping") instead of
+    /// getting rows of its own, so one broken app no longer shows as three.
+    static func attention(deps: [K8sDeployment], pods: [K8sPod])
+        -> [(id: String, name: String, namespace: String, why: String, type: ResourceType)] {
+        let listedDeps = deps.filter { $0.readyReplicas < $0.replicas }
+        func problem(_ p: K8sPod) -> String? {
+            if p.isRestartLooping { return "crash-looping" }
+            if p.phase != "Running" && p.phase != "Succeeded" { return p.phase }
+            if p.restarts > 5 && p.phase == "Running" { return "\(p.restarts) restarts" }
+            return nil
         }
-        for p in pods where p.restarts > 5 && p.phase == "Running" {
-            out.append(Attention(id: "r/\(p.id)", name: p.name, namespace: p.namespace,
-                                 why: "\(p.restarts) restarts", type: .pods))
+        var out: [(id: String, name: String, namespace: String, why: String, type: ResourceType)] = []
+        for d in listedDeps {
+            var why = d.status == .failed ? "rollout failed" : "\(d.readyReplicas)/\(d.replicas) ready"
+            let crashing = pods.filter {
+                $0.isRestartLooping && owningDeployment(of: $0, in: [d]) != nil
+            }.count
+            if crashing > 0 {
+                why += " · \(crashing) pod\(crashing == 1 ? "" : "s") crash-looping"
+            }
+            out.append(("d/\(d.id)", d.name, d.namespace, why, .deployments))
+        }
+        for p in pods {
+            guard let why = problem(p) else { continue }
+            if owningDeployment(of: p, in: listedDeps) != nil { continue }
+            let detail = p.isRestartLooping ? "crash-looping · \(p.restarts) restarts" : why
+            out.append(("p/\(p.id)", p.name, p.namespace, detail, .pods))
         }
         return out
     }
@@ -91,12 +126,13 @@ struct OverviewView: View {
             : (healthPercent >= 70 ? "Mostly healthy" : "Needs attention")
     }
 
-    /// The hero's right half, the prototype's herocopy: tiered verdict,
-    /// readiness sentence, and the three quick-action buttons.
+    /// Beside the ring: the verdict and the one sentence behind it. The three
+    /// "doorway" tiles that used to sit here only repeated the sidebar and
+    /// pushed the real findings below the fold.
     private var heroVerdict: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(verdict)
-                .font(.system(size: 38, weight: .light))
+                .font(.system(size: 30, weight: .light))
                 .foregroundStyle(Theme.text)
                 .lineLimit(2)
                 .minimumScaleFactor(0.6)
@@ -105,67 +141,73 @@ struct OverviewView: View {
                 .foregroundStyle(Theme.text2)
                 .lineLimit(2)
                 .help(state.overviewErrorDetail ?? "")
-
-            // The prototype's heroactions: three doorways.
-            VStack(alignment: .leading, spacing: 12) {
-                heroAction(.resource(.deployments), title: "Review workloads",
-                           sub: "deployments, pods and cronjobs")
-                heroAction(.events, title: "Live events",
-                           sub: "everything the cluster said recently")
-                heroAction(.resource(.secrets), title: "Security check",
-                           sub: "secrets, masking and exports")
-            }
-            .padding(.top, 14)
-        }
-    }
-
-    private func heroAction(_ dest: AppDestination, title: String, sub: String) -> some View {
-        HeroActionButton(destination: dest, title: title, sub: sub) {
-            Task { await state.selectDestination(dest) }
         }
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                // Pane header: crumbs + title, like every other pane.
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(state.context) · \(state.allNamespaces ? "all namespaces" : (state.selectedNamespace?.name ?? "—"))")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.text2)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("Overview")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.text)
-                }
-                .padding(.top, 8)
-                // The hero: CleanMyMac's Smart Care grammar — a glowing health
-                // ring beside a huge light-weight verdict, on the hero canvas.
-                ViewThatFits(in: .horizontal) {
-                HStack(spacing: 34) {
-                    HealthRing(percent: healthPercent)
-                        .frame(width: 190, height: 190)
+            VStack(alignment: .leading, spacing: 24) {
+                header
+                    .padding(.top, 8)
+
+                // Ring and verdict, compact: the answer to "is it OK?" at a
+                // glance, without taking the whole first screen.
+                HStack(spacing: 22) {
+                    HealthRing(percent: healthPercent, numberSize: 28)
+                        .frame(width: 112, height: 112)
                     heroVerdict
                     Spacer(minLength: 0)
                 }
-                VStack(alignment: .leading, spacing: 18) {
-                    HealthRing(percent: healthPercent)
-                        .frame(width: 150, height: 150)
-                    heroVerdict
+
+                // What to do about it comes first.
+                section("Needs attention") {
+                    if !state.overviewHealthKnown {
+                        // "Everything is running" is a finding; it can only be
+                        // made from lists that were actually read.
+                        Label(state.overviewLoaded
+                              ? "Unknown — the cluster couldn't be read."
+                              : "Checking…",
+                              systemImage: state.overviewLoaded ? "exclamationmark.triangle" : "hourglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(state.overviewLoaded ? Theme.warn : Theme.text3)
+                    } else if needsAttention.isEmpty {
+                        Label("Everything is running.", systemImage: "checkmark.circle")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.ok)
+                    } else {
+                        VStack(spacing: 6) {
+                            ForEach(needsAttention) { item in
+                                attentionRow(item)
+                            }
+                        }
+                    }
                 }
-                }
-                .padding(.top, 18)
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                     // A list that could not be read shows "—", not "0 / 0".
-                    StatCard(label: "Deployments ready",
-                             value: depsReadable ? "\(depsReady) / \(deps.count)" : "—",
-                             valueColor: depsReadable && depsReady < deps.count ? Theme.warn : nil)
-                    StatCard(label: "Pods running",
-                             value: podsReadable ? "\(podsRunning) / \(pods.count)" : "—",
-                             valueColor: podsReadable && podsRunning < pods.count ? Theme.warn : nil)
-                    StatCard(label: "Namespaces", value: "\(state.namespaces.count)")
+                    statLink(help: "Open Deployments") {
+                        Task { await state.selectDestination(.resource(.deployments)) }
+                    } card: {
+                        StatCard(label: "Deployments ready",
+                                 value: depsReadable ? "\(depsReady) / \(deps.count)" : "—",
+                                 valueColor: depsReadable && depsReady < deps.count ? Theme.warn : nil)
+                    }
+                    statLink(help: podsRunning < pods.count ? "Show the unhealthy pods" : "Open Pods") {
+                        let onlyUnhealthy = podsReadable && podsRunning < pods.count
+                        Task {
+                            await state.selectDestination(.resource(.pods))
+                            state.podsUnhealthyOnly = onlyUnhealthy
+                        }
+                    } card: {
+                        StatCard(label: "Pods healthy",
+                                 value: podsReadable ? "\(podsRunning) / \(pods.count)" : "—",
+                                 valueColor: podsReadable && podsRunning < pods.count ? Theme.warn : nil)
+                    }
+                    statLink(help: "Choose a namespace") {
+                        state.namespaceMenuOpen = true
+                    } card: {
+                        StatCard(label: "Namespaces", value: "\(state.namespaces.count)")
+                    }
                     StatCard(label: "Kubernetes", value: state.k8sVersion.isEmpty ? "—" : state.k8sVersion, mono: true)
                     StatCard(label: "Port forwards",
                              value: "\(PortForwardManager.shared.forwards.filter { $0.context == state.context }.count)")
@@ -179,30 +221,6 @@ struct OverviewView: View {
                     }
                 }
 
-                // The prototype's standalone section, below the stats.
-                section("Needs attention") {
-                    if !state.overviewHealthKnown {
-                        // "Everything is running" is a finding; it can only be
-                        // made from lists that were actually read.
-                        Label(state.overviewLoaded
-                              ? "Unknown — the cluster couldn't be read."
-                              : "Checking…",
-                              systemImage: state.overviewLoaded ? "exclamationmark.triangle" : "hourglass")
-                            .font(.system(size: 12))
-                            .foregroundStyle(state.overviewLoaded ? Theme.warn : Theme.text3)
-                    } else if needsAttention.isEmpty {
-                        Label("Everything is running.", systemImage: "checkmark.circle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.ok)
-                    } else {
-                        VStack(spacing: 6) {
-                            ForEach(needsAttention) { item in
-                                attentionRow(item)
-                            }
-                        }
-                    }
-                }
-
                 if !topCPU.isEmpty {
                     section("Top CPU") {
                         VStack(spacing: 2) {
@@ -212,25 +230,58 @@ struct OverviewView: View {
                         }
                     }
                 }
-
-                // Room for the orb, which floats over this rather than
-                // scrolling with it.
-                Color.clear.frame(height: 132)
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // The prototype's `position: sticky; bottom: 26px` — a re-scan control
-        // that stays put while the overview scrolls under it.
-        .overlay(alignment: .bottom) {
-            ScanOrb {
-                Task { await state.loadOverview() }
-            }
-            .padding(.bottom, 26)
-        }
         .navigationTitle("Overview")
         .task { await state.loadOverview() }
         .refreshable { await state.loadOverview() }
+    }
+
+    /// Crumb and title on the left; when it was last read and a refresh on the
+    /// right, the way Mail shows "Updated Just Now". This replaces the floating
+    /// Scan button, which repeated the 10-second auto refresh and never said so.
+    private var header: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(state.context) · \(state.allNamespaces ? "all namespaces" : (state.selectedNamespace?.name ?? "—"))")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.text2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("Overview")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Theme.text)
+            }
+            Spacer(minLength: 12)
+            if let updated = state.lastUpdated {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(Date().timeIntervalSince(updated) < 3 ? "Updated just now"
+                         : "Updated \(formatAge(updated)) ago")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.text3)
+                        .monospacedDigit()
+                }
+            }
+            Button {
+                Task { await state.loadOverview() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(Theme.SoftPill())
+            .help("Refresh now (⌘R). The Overview also refreshes every 10 seconds.")
+            .accessibilityLabel("Refresh")
+        }
+    }
+
+    /// A stat card that opens the list behind its number.
+    private func statLink(help: String, action: @escaping () -> Void,
+                          @ViewBuilder card: () -> some View) -> some View {
+        Button(action: action) { card().contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .help(help)
     }
 
     @ViewBuilder
@@ -244,27 +295,70 @@ struct OverviewView: View {
         }
     }
 
+    /// One finding: what, why, where, and the action that usually fixes or
+    /// explains it, right on the row. Clicking the row opens it.
     private func attentionRow(_ item: Attention) -> some View {
-        Button {
-            jump(to: item)
-        } label: {
-            HStack(spacing: 9) {
-                Circle().fill(Theme.bad).frame(width: 8, height: 8)
-                Text(item.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                StatusPill(text: item.why, color: Theme.bad)
-                Spacer()
-                NamespaceBadge(name: item.namespace)
+        HStack(spacing: 9) {
+            Button {
+                jump(to: item)
+            } label: {
+                HStack(spacing: 9) {
+                    Circle().fill(Theme.bad).frame(width: 8, height: 8)
+                    Text(item.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    StatusPill(text: item.why, color: Theme.bad)
+                    Spacer(minLength: 8)
+                    NamespaceBadge(name: item.namespace)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Theme.soft(Theme.bad), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.bad.opacity(0.5), lineWidth: 1))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(item.name) in \(item.namespace): \(item.why). Open.")
+
+            Button("Logs") { openLogs(for: item) }
+                .buttonStyle(Theme.SoftPill())
+                .help("Open live logs for \(item.name)")
+            if item.type == .deployments,
+               let dep = deps.first(where: { $0.name == item.name && $0.namespace == item.namespace }) {
+                Button("Restart") {
+                    state.confirm(
+                        title: "Restart \(dep.name)?",
+                        message: "In \(dep.namespace). A rolling restart replaces every pod in this deployment, one batch at a time.",
+                        confirmLabel: "Restart",
+                        destructive: false
+                    ) { await state.restartDeployment(dep) }
+                }
+                .buttonStyle(Theme.SoftPill())
+                .help("Rolling restart of \(dep.name)")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(item.name) in \(item.namespace): \(item.why). Open.")
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Theme.soft(Theme.bad), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.bad.opacity(0.5), lineWidth: 1))
+    }
+
+    /// A deployment's logs are its pods' logs, streamed together.
+    private func openLogs(for item: Attention) {
+        let podNames: [String]
+        switch item.type {
+        case .deployments:
+            podNames = pods.filter {
+                $0.namespace == item.namespace &&
+                Self.owningDeployment(of: $0, in: deps.filter { $0.name == item.name }) != nil
+            }.map(\.name)
+        default:
+            podNames = [item.name]
+        }
+        guard !podNames.isEmpty else {
+            state.showToast("No pods to show logs for in \(item.name)", isError: true)
+            return
+        }
+        openWindow(id: "log-stream", value: LogStreamID(
+            context: state.context, namespace: item.namespace,
+            pod: podNames.joined(separator: ","), container: ""))
     }
 
     private func topCPURow(_ pod: K8sPod, cpu: Int) -> some View {
@@ -317,12 +411,15 @@ struct OverviewView: View {
 struct HealthRing: View {
     /// Nil draws the bare track with "—": health that could not be measured.
     let percent: Int?
+    /// The number's point size; the Overview's compact ring uses a smaller one.
+    var numberSize: CGFloat = 44
     /// The ring counts up once on appear; after that it tracks `percent`
     /// directly. Mirroring the value into @State went stale whenever
     /// ViewThatFits swapped hero layouts — the ring kept saying 100%.
     @State private var appeared = false
-    /// The sheen's angle. It turns once every 5.5 seconds, forever, like the
-    /// prototype's conic highlight.
+    /// The sheen's angle. It turns once when the ring appears. It used to turn
+    /// forever, and redrawing the blurred ring every frame kept the app at
+    /// about a third of a CPU core while the Overview sat idle.
     @State private var sheen = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -366,7 +463,7 @@ struct HealthRing: View {
                 .allowsHitTesting(false)
             VStack(spacing: 2) {
                 Text(percent == nil ? "—" : "\(shown)%")
-                    .font(.system(size: 44, weight: .light))
+                    .font(.system(size: numberSize, weight: .light))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text)
                     .contentTransition(.numericText(value: Double(shown)))
@@ -378,7 +475,7 @@ struct HealthRing: View {
         .onAppear {
             withAnimation(.easeOut(duration: 0.9)) { appeared = true }
             guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 5.5 * Motion.scale).repeatForever(autoreverses: false)) {
+            withAnimation(.easeInOut(duration: 2.4 * Motion.scale)) {
                 sheen = true
             }
         }
@@ -387,94 +484,4 @@ struct HealthRing: View {
     }
 }
 
-/// The prototype's heroact: an icon chip beside a title and muted subtitle,
-/// sliding right on hover.
-struct HeroActionButton: View {
-    let destination: AppDestination
-    let title: String
-    let sub: String
-    let action: () -> Void
 
-    @State private var hovering = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                DimensionalIcon(destination: destination, size: 24)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Theme.line, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                    Text(sub)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.text3)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(hovering ? Theme.inset : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .offset(x: hovering ? 3 : 0)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .motion(Motion.stateChange, value: hovering)
-        .frame(maxWidth: 380)
-        .accessibilityLabel("\(title) — \(sub)")
-    }
-}
-
-/// The prototype's scanorb: a pulsing, glowing circular Scan button that
-/// re-reads cluster health on demand.
-struct ScanOrb: View {
-    let action: () -> Void
-    @State private var pulsing = false
-    @State private var pressed = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.clusterAccent) private var accent
-
-    var body: some View {
-        Button {
-            action()
-        } label: {
-            Text("Scan")
-                .font(.system(size: 16.5, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 112, height: 112)
-                // The prototype's orb: a light source at 50% 32%, deepening to
-                // the cluster's own accent rather than one fixed magenta.
-                .background(
-                    Circle().fill(
-                        RadialGradient(
-                            colors: [accent.opacity(0.95), accent, accent.blended(with: .black, 0.45)],
-                            center: UnitPoint(x: 0.5, y: 0.32),
-                            startRadius: 4, endRadius: 96))
-                )
-                // Three layers, as specified: a wide glow, a soft halo instead
-                // of a hairline ring, and a drop shadow beneath.
-                .overlay(Circle().strokeBorder(.white.opacity(0.10), lineWidth: 6).blur(radius: 3))
-                .shadow(color: accent.opacity(pulsing ? 0.50 : 0.40), radius: pulsing ? 39 : 30)
-                .shadow(color: accent.opacity(0.55), radius: 22, y: 16)
-                .scaleEffect(pressed ? 0.96 : 1)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onLongPressGesture(minimumDuration: 0, pressing: { down in
-            withAnimation(.spring(response: 0.18, dampingFraction: 0.7)) { pressed = down }
-        }, perform: {})
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
-        .help("Re-scan cluster health")
-        .accessibilityLabel("Scan cluster health")
-    }
-}

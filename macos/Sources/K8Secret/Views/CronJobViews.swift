@@ -148,7 +148,7 @@ struct CronJobDetailView: View {
 
     private func headerInfo(_ cj: K8sCronJob) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            DetailBreadcrumb(type: "cronjobs")
+            DetailBreadcrumb(type: "cronjobs", namespace: cj.namespace)
                 .padding(.bottom, 2)
             HStack(spacing: 10) {
                 Text(cj.name)
@@ -250,7 +250,7 @@ struct CronJobDetailView: View {
         } else {
             state.confirm(
                 title: "Suspend \(cj.name)?",
-                message: "Scheduled runs stop until you resume. Nothing currently running is affected.",
+                message: "In \(cj.namespace). Scheduled runs stop until you resume. Nothing currently running is affected.",
                 confirmLabel: "Suspend",
                 destructive: false
             ) { [state] in
@@ -262,7 +262,7 @@ struct CronJobDetailView: View {
     private func runNow(_ cj: K8sCronJob) {
         state.confirm(
             title: "Run \(cj.name) now?",
-            message: "Starts a job outside its \(cj.schedule) schedule. The scheduled runs are unaffected.",
+            message: "In \(cj.namespace). Starts a job outside its \(cj.schedule) schedule. The scheduled runs are unaffected.",
             confirmLabel: "Run now",
             destructive: false
         ) { [state] in

@@ -162,14 +162,29 @@ struct ContentView: View {
                         Color.black.opacity(0.001)
                             .ignoresSafeArea()
                             .onTapGesture { state.clusterSwitcherOpen = false }
-                        ClusterSwitcherPanel()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                            .padding(.leading, 10)
-                            .padding(.bottom, 8)
-                            // The same grammar as the namespace menu: it grows
-                            // from the corner it is anchored to, rather than
-                            // sliding in from off-screen.
-                            .transition(.scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity))
+                        // Esc closes it even when nothing in it has focus (with
+                        // a few clusters there is no search field to hold it).
+                        Button("") { state.clusterSwitcherOpen = false }
+                            .keyboardShortcut(.cancelAction)
+                            .hidden()
+                        if state.clusterSwitcherFromToolbar {
+                            // Opened from the toolbar pill or ⌃⌘K: hangs from
+                            // the pill, like the namespace menu beside it.
+                            ClusterSwitcherPanel()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .offset(x: clusterMenuOrigin.x, y: clusterMenuOrigin.y)
+                                .ignoresSafeArea()
+                                .transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
+                        } else {
+                            ClusterSwitcherPanel()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                .padding(.leading, 10)
+                                .padding(.bottom, 8)
+                                // The same grammar as the namespace menu: it grows
+                                // from the corner it is anchored to, rather than
+                                // sliding in from off-screen.
+                                .transition(.scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity))
+                        }
                     }
                 }
                 .animation(Motion.panel, value: state.clusterSwitcherOpen)
@@ -258,15 +273,6 @@ struct ContentView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         // Every accent in this window follows its cluster's canvas.
         .environment(\.clusterAccent, state.clusterTint.accent(scheme))
-        .background {
-            // Invisible per-window shortcuts: ⌘K palette, ⌘, settings.
-            Button("") { state.paletteOpen.toggle() }
-                .keyboardShortcut("k", modifiers: .command)
-                .hidden()
-            Button("") { state.settingsOpen = true }
-                .keyboardShortcut(",", modifiers: .command)
-                .hidden()
-        }
         .sheet(isPresented: Binding(
             get: { UpdateChecker.shared.sheetRequested },
             set: { UpdateChecker.shared.sheetRequested = $0 }
@@ -292,21 +298,29 @@ struct ContentView: View {
             // Debug-only: hold the boot sequence on screen long enough to
             // capture it (same contract as the tour — inert normally).
             // Play the launch sequence and connect concurrently; the window
-            // opens when both are done, so the animation is always seen and
-            // never costs the user time on a slow cluster.
-            let hold = Double(ProcessInfo.processInfo.environment["K8SECRET_UITEST_BOOT"] ?? "") ?? 1.7
+            // opens when both are done. The mark holds for a beat, not 1.7 s:
+            // with the beats below that made every launch cost about 3 s even
+            // when the cluster answered at once. Now the app is on screen
+            // about half a second after connecting.
+            let hold = Double(ProcessInfo.processInfo.environment["K8SECRET_UITEST_BOOT"] ?? "") ?? 0.35
             async let played: Void = Task.sleep(for: .seconds(hold))
-            await state.connect()
+            // Reveal once the API server has answered (or connecting failed),
+            // not after every first read: those fill in on screen.
+            let connecting = Task { await state.connect() }
+            while case .connecting = state.connectionState {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            _ = connecting
             try? await played
             // Four beats: the words leave, the app fades up in the space they
             // vacated, the mark flies to its slot in the rail, and the launch
             // retires once the mark is home.
-            withAnimation(.easeOut(duration: 0.30)) { launchCopyGone = true }
-            try? await Task.sleep(for: .milliseconds(320))
-            withAnimation(.easeOut(duration: 0.50)) { appVisible = true }
-            try? await Task.sleep(for: .milliseconds(160))
-            withAnimation(.spring(response: 0.82, dampingFraction: 0.88)) { markHandedOff = true }
-            try? await Task.sleep(for: .milliseconds(820))
+            withAnimation(.easeOut(duration: 0.16)) { launchCopyGone = true }
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(.easeOut(duration: 0.26)) { appVisible = true }
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { markHandedOff = true }
+            try? await Task.sleep(for: .milliseconds(440))
             // No animation: the rail's own mark occupies the identical
             // rectangle, so handing over is a swap nobody can see.
             markLanded = true
@@ -454,6 +468,14 @@ struct ContentView: View {
 
     /// Where the namespace menu hangs: directly under its pill, measured from
     /// the live toolbar so it stays put at any window width and never guesses.
+    private var clusterMenuOrigin: CGPoint {
+        guard let pill = ToolbarGeometry.rect(ofHostedItem: ToolbarGeometry.clusterPill,
+                                              in: hostWindow ?? NSApp.keyWindow) else {
+            return CGPoint(x: 80, y: 46)
+        }
+        return CGPoint(x: pill.minX, y: pill.maxY + 6)
+    }
+
     private var namespaceMenuOrigin: CGPoint {
         guard let pill = ToolbarGeometry.rect(ofHostedItem: ToolbarGeometry.namespacePill,
                                               in: hostWindow ?? NSApp.keyWindow) else {
@@ -642,7 +664,7 @@ struct ContentView: View {
     private var scopeToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button {
-                withAnimation(Theme.easeOut) { state.sidebarCollapsed.toggle() }
+                state.toggleSidebar()
             } label: {
                 Image(systemName: "sidebar.left")
                     .font(.system(size: 13))
@@ -651,13 +673,19 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("\\", modifiers: .command)
+            // ⌘\ lives in View › Show/Hide Sidebar: a shortcut on this button
+            // stopped working once a narrow window moved it into the toolbar's
+            // overflow menu.
             .help("\(state.sidebarCollapsed ? "Show" : "Hide") sidebar (⌘\\)")
             .modifier(LaunchHidden(shown: appVisible))
         }
         // No context pill here: the cluster switcher lives in the status bar
         // (click "Connected · <ctx>"), and identity is already everywhere —
         // the tint paints the whole canvas.
+        ToolbarItem(placement: .navigation) {
+            ClusterScopeButton()
+                .modifier(LaunchHidden(shown: appVisible))
+        }
         ToolbarItem(placement: .navigation) {
             NamespaceScopeButton()
                 .modifier(LaunchHidden(shown: appVisible))
@@ -797,6 +825,56 @@ struct TitlebarPill<Content: View>: View {
             .background(Theme.raised, in: Capsule())
             .overlay(Capsule().strokeBorder(strong ? Theme.lineStrong : Theme.line, lineWidth: 1))
             .contentShape(Capsule())
+    }
+}
+
+/// The cluster you're on, always in view: its colour, its name, and a
+/// PRODUCTION tag (with a red ring) when the name says production, so prod is
+/// never acted on by mistake. Opens the cluster switcher under it (also ⌃⌘K).
+/// The switcher used to be reachable only from the status bar's small text.
+struct ClusterScopeButton: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        Button {
+            state.openClusterSwitcher(fromToolbar: true)
+        } label: {
+            TitlebarPill(strong: true) {
+                Circle()
+                    .fill(state.clusterTint.color)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: state.clusterTint.color.opacity(0.6), radius: 3)
+                Text(state.context.isEmpty ? "Cluster" : state.context)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 160)
+                    .fixedSize(horizontal: true, vertical: false)
+                if state.looksLikeProduction {
+                    Text("PRODUCTION")
+                        .font(.system(size: 9, weight: .bold))
+                        .kerning(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.bad, in: Capsule())
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.text3)
+                    .rotationEffect(.degrees(state.clusterSwitcherOpen ? 180 : 0))
+            }
+            .overlay {
+                if state.looksLikeProduction {
+                    Capsule().strokeBorder(Theme.bad, lineWidth: 1.5)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help("Switch cluster (⌃⌘K)")
+        .accessibilityLabel("Cluster: \(state.context)\(state.looksLikeProduction ? ", production" : "")")
+        .accessibilityHint("Opens the cluster switcher")
     }
 }
 
@@ -1301,6 +1379,15 @@ struct ClusterSwitcherPanel: View {
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if tint != nil, AppState.looksLikeProduction(name) {
+                        Text("PROD")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .kerning(0.5)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.bad, in: Capsule())
+                    }
                     Spacer()
                     if isCurrent {
                         Image(systemName: "checkmark")
