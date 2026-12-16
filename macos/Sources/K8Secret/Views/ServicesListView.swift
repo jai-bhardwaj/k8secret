@@ -58,7 +58,7 @@ struct ServicesListView: View {
         FilterField(prompt: "Filter services…", text: $state.serviceSearch)
         ListColumnHeader(columns: [("Name", nil), ("Cluster IP", 92), ("Ports", 62)])
         List(state.filteredServices) { svc in
-            ServiceRow(service: svc)
+            ServiceRow(service: svc, showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedService?.id == svc.id)
                 .favouriteRow(.service, namespace: svc.namespace, name: svc.name)
                 .onTapGesture { state.selectedService = svc }
@@ -74,7 +74,9 @@ struct ServicesListView: View {
                 // clusters holds nothing, so this was the first screen many
                 // people saw.
                 EmptyPane(icon: "network", title: "No Services",
-                           message: "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
+                           message: state.allNamespaces
+                               ? "Nothing in any namespace. Pick a different resource type in the sidebar."
+                               : "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
             } else if state.filteredServices.isEmpty {
                 EmptyPane(icon: "magnifyingglass", title: "No matches",
                            message: "No results for “\(state.serviceSearch)”. The filter matches anywhere in the name.")
@@ -95,17 +97,31 @@ struct ServicesListView: View {
 }
 struct ServiceRow: View {
     let service: K8sService
+    /// Across all namespaces two rows can share a name ("app-config" in
+    /// staging and in prod); the namespace is what tells them apart.
+    var showNamespace = false
 
     /// The prototype's `.row.c-svc`: name, cluster IP, ports — three columns
     /// under a header, rather than a card with an icon and a second line.
     var body: some View {
         HStack(spacing: 8) {
-            Text(service.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(service.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if showNamespace {
+                    // The name comes first, but the namespace keeps enough
+                    // room to be read; a long name can't squeeze it to a
+                    // sliver. The full pair is on hover.
+                    NamespaceBadge(name: service.namespace)
+                        .frame(minWidth: 40, maxWidth: 96, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
 
             Text(service.clusterIP == "None" ? "—" : service.clusterIP)
                 .font(.system(size: 11, design: .monospaced))

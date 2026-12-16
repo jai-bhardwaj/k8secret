@@ -10,6 +10,9 @@ struct OverviewView: View {
     private var deps: [K8sDeployment] { state.overviewDeployments }
     private var pods: [K8sPod] { state.overviewPods }
 
+    private var depsReadable: Bool { state.overviewLoaded && state.overviewDeploymentsError == nil }
+    private var podsReadable: Bool { state.overviewLoaded && state.overviewPodsError == nil }
+
     private var depsReady: Int { deps.filter { $0.readyReplicas == $0.replicas && $0.replicas > 0 }.count }
     private var podsRunning: Int { pods.filter { $0.phase == "Running" }.count }
 
@@ -25,7 +28,9 @@ struct OverviewView: View {
         var out: [Attention] = []
         for d in deps where d.readyReplicas < d.replicas {
             out.append(Attention(id: "d/\(d.id)", name: d.name, namespace: d.namespace,
-                                 why: "\(d.readyReplicas)/\(d.replicas) ready", type: .deployments))
+                                 why: d.status == .failed ? "rollout failed"
+                                     : "\(d.readyReplicas)/\(d.replicas) ready",
+                                 type: .deployments))
         }
         for p in pods where p.phase != "Running" && p.phase != "Succeeded" {
             out.append(Attention(id: "p/\(p.id)", name: p.name, namespace: p.namespace,
@@ -49,26 +54,57 @@ struct OverviewView: View {
 
     /// Cluster health as one number: ready deployments and running pods as a
     /// fraction of everything that should be. The hero ring renders it.
-    private var healthPercent: Int {
+    ///
+    /// Nil when it cannot be known — before the first read answers, or when
+    /// either list could not be read. An unreadable cluster is not a healthy
+    /// one, and the ring must not say 100% for it.
+    private var healthPercent: Int? {
+        guard state.overviewHealthKnown else { return nil }
         let total = deps.count + pods.count
         guard total > 0 else { return 100 }
         return Int((Double(depsReady + podsRunning) / Double(total) * 100).rounded())
+    }
+
+    /// Why health is unknown, in one sentence; nil when it is known.
+    private var unknownReason: String? {
+        guard !state.overviewHealthKnown else { return nil }
+        guard state.overviewLoaded else { return "Reading deployments and pods across every namespace…" }
+        switch (state.overviewDeploymentsError, state.overviewPodsError) {
+        case let (d?, p?) where d == p:
+            return "Couldn't read deployments or pods — \(d)."
+        case let (d?, p?):
+            return "Couldn't read deployments (\(d)) or pods (\(p))."
+        case let (d?, nil):
+            return "Couldn't read deployments — \(d)."
+        case let (nil, p?):
+            return "Couldn't read pods — \(p)."
+        default:
+            return nil
+        }
+    }
+
+    private var verdict: String {
+        guard let healthPercent else {
+            return state.overviewLoaded ? "Health unknown" : "Checking…"
+        }
+        return healthPercent >= 100 ? "All systems running"
+            : (healthPercent >= 70 ? "Mostly healthy" : "Needs attention")
     }
 
     /// The hero's right half, the prototype's herocopy: tiered verdict,
     /// readiness sentence, and the three quick-action buttons.
     private var heroVerdict: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(healthPercent >= 100 ? "All systems running"
-                 : (healthPercent >= 70 ? "Mostly healthy" : "Needs attention"))
+            Text(verdict)
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(Theme.text)
                 .lineLimit(2)
                 .minimumScaleFactor(0.6)
-            Text("\(depsReady) of \(deps.count) deployments and \(podsRunning) of \(pods.count) pods are where they should be.")
+            Text(unknownReason ?? "\(depsReady) of \(deps.count) deployments and \(podsRunning) of \(pods.count) pods are where they should be.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.text2)
                 .lineLimit(2)
+                .help(state.overviewErrorDetail ?? "")
 
             // The prototype's heroactions: three doorways.
             VStack(alignment: .leading, spacing: 12) {
@@ -122,10 +158,13 @@ struct OverviewView: View {
                 .padding(.top, 18)
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                    StatCard(label: "Deployments ready", value: "\(depsReady) / \(deps.count)",
-                             valueColor: depsReady < deps.count ? Theme.warn : nil)
-                    StatCard(label: "Pods running", value: "\(podsRunning) / \(pods.count)",
-                             valueColor: podsRunning < pods.count ? Theme.warn : nil)
+                    // A list that could not be read shows "—", not "0 / 0".
+                    StatCard(label: "Deployments ready",
+                             value: depsReadable ? "\(depsReady) / \(deps.count)" : "—",
+                             valueColor: depsReadable && depsReady < deps.count ? Theme.warn : nil)
+                    StatCard(label: "Pods running",
+                             value: podsReadable ? "\(podsRunning) / \(pods.count)" : "—",
+                             valueColor: podsReadable && podsRunning < pods.count ? Theme.warn : nil)
                     StatCard(label: "Namespaces", value: "\(state.namespaces.count)")
                     StatCard(label: "Kubernetes", value: state.k8sVersion.isEmpty ? "—" : state.k8sVersion, mono: true)
                     StatCard(label: "Port forwards",
@@ -142,7 +181,16 @@ struct OverviewView: View {
 
                 // The prototype's standalone section, below the stats.
                 section("Needs attention") {
-                    if needsAttention.isEmpty {
+                    if !state.overviewHealthKnown {
+                        // "Everything is running" is a finding; it can only be
+                        // made from lists that were actually read.
+                        Label(state.overviewLoaded
+                              ? "Unknown — the cluster couldn't be read."
+                              : "Checking…",
+                              systemImage: state.overviewLoaded ? "exclamationmark.triangle" : "hourglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(state.overviewLoaded ? Theme.warn : Theme.text3)
+                    } else if needsAttention.isEmpty {
                         Label("Everything is running.", systemImage: "checkmark.circle")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.ok)
@@ -267,7 +315,8 @@ struct OverviewView: View {
 /// appear (numeric content transition). Green while healthy, amber when
 /// anything needs attention — the color answers before the number does.
 struct HealthRing: View {
-    let percent: Int
+    /// Nil draws the bare track with "—": health that could not be measured.
+    let percent: Int?
     /// The ring counts up once on appear; after that it tracks `percent`
     /// directly. Mirroring the value into @State went stale whenever
     /// ViewThatFits swapped hero layouts — the ring kept saying 100%.
@@ -278,10 +327,11 @@ struct HealthRing: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var shown: Int { appeared ? percent : 0 }
+    private var shown: Int { appeared ? (percent ?? 0) : 0 }
 
     /// The prototype's tiers: green at 100, amber from 70, red below.
     private var tierColors: [Color] {
+        let percent = percent ?? 0
         if percent >= 100 { return [Color(hex: 0x2FC392), Color(hex: 0x63F0C8)] }
         if percent >= 70 { return [Color(hex: 0xE5A93D), Color(hex: 0xF5C468)] }
         return [Color(hex: 0xE5564F), Color(hex: 0xF58F8A)]
@@ -315,12 +365,12 @@ struct HealthRing: View {
                 .rotationEffect(.degrees(sheen ? 360 : 0))
                 .allowsHitTesting(false)
             VStack(spacing: 2) {
-                Text("\(shown)%")
+                Text(percent == nil ? "—" : "\(shown)%")
                     .font(.system(size: 44, weight: .light))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text)
                     .contentTransition(.numericText(value: Double(shown)))
-                Text("healthy")
+                Text(percent == nil ? "unknown" : "healthy")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.text3)
             }
@@ -333,7 +383,7 @@ struct HealthRing: View {
             }
         }
         .animation(Theme.easeOut, value: percent)
-        .accessibilityLabel("Cluster health \(percent) percent")
+        .accessibilityLabel(percent.map { "Cluster health \($0) percent" } ?? "Cluster health unknown")
     }
 }
 

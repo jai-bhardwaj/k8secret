@@ -58,7 +58,7 @@ struct SecretsListView: View {
         FilterField(prompt: "Filter secrets…", text: $state.secretSearch)
         ListColumnHeader(columns: [("Name", nil), ("Keys", 46), ("Age", 44)])
         List(state.filteredSecrets) { secret in
-            SecretRow(secret: secret)
+            SecretRow(secret: secret, showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedSecret?.id == secret.id)
                 .favouriteRow(.secret, namespace: secret.namespace, name: secret.name)
                 .onTapGesture { state.selectedSecret = secret }
@@ -70,7 +70,9 @@ struct SecretsListView: View {
         .overlay {
             if state.secrets.isEmpty {
                 EmptyPane(icon: "lock.slash", title: "No Secrets",
-                           message: "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
+                           message: state.allNamespaces
+                               ? "Nothing in any namespace. Pick a different resource type in the sidebar."
+                               : "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
             } else if state.filteredSecrets.isEmpty {
                 EmptyPane(icon: "magnifyingglass", title: "No matches",
                            message: "No results for “\(state.secretSearch)”. The filter matches anywhere in the name.")
@@ -92,17 +94,31 @@ struct SecretsListView: View {
 
 struct SecretRow: View {
     let secret: K8sSecret
+    /// Across all namespaces two rows can share a name ("app-config" in
+    /// staging and in prod); the namespace is what tells them apart.
+    var showNamespace = false
 
     /// The prototype's `.row.c-sec`: name, key count, age — the type belongs
     /// in the detail pane, not repeated down the list.
     var body: some View {
         HStack(spacing: 8) {
-            Text(secret.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(secret.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if showNamespace {
+                    // The name comes first, but the namespace keeps enough
+                    // room to be read; a long name can't squeeze it to a
+                    // sliver. The full pair is on hover.
+                    NamespaceBadge(name: secret.namespace)
+                        .frame(minWidth: 40, maxWidth: 96, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
 
             Text(secret.keyCount > 0 ? "\(secret.keyCount)" : "—")
                 .font(.system(size: 12))

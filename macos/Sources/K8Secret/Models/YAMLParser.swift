@@ -136,7 +136,12 @@ struct YAMLParser {
             // Flow collections after a key, e.g. `args: [a, b]` or `meta: {x: 1}`.
             if let colon = line.firstIndex(of: ":") {
                 let after = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                if after.hasPrefix("[") || after.hasPrefix("{") {
+                // Empty `{}` and `[]` are the exception: they are what the
+                // serializer writes for an empty map or list, and they parse
+                // exactly, so refusing them refused the app's own output.
+                let value = after.split(separator: "#", maxSplits: 1).first
+                    .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                if (after.hasPrefix("[") || after.hasPrefix("{")) && value != "{}" && value != "[]" {
                     problems.append("Inline flow collections ([...] / {...}) aren't supported — use block style.")
                 }
             }
@@ -356,6 +361,10 @@ struct YAMLParser {
         case "true", "True", "TRUE":    return .bool(true)
         case "false", "False", "FALSE": return .bool(false)
         case "null", "Null", "NULL", "~", "": return .null
+        // The two flow collections the serializer emits; anything larger is
+        // refused by `validate` before it gets here.
+        case "{}": return .map([:])
+        case "[]": return .sequence([])
         default: break
         }
 

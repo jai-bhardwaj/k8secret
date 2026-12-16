@@ -73,7 +73,9 @@ struct DeploymentsListView: View {
                 // clusters holds nothing, so this was the first screen many
                 // people saw.
                 EmptyPane(icon: "shippingbox", title: "No Deployments",
-                           message: "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
+                           message: state.allNamespaces
+                               ? "Nothing in any namespace. Pick a different resource type in the sidebar."
+                               : "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
             } else if state.filteredDeployments.isEmpty {
                 EmptyPane(icon: "magnifyingglass", title: "No matches",
                            message: "No results for “\(state.deploymentSearch)”. The filter matches anywhere in the name.")
@@ -160,6 +162,7 @@ struct DeploymentRow: View {
         switch deployment.status {
         case .running: StatusPill(text: "Running", color: Theme.ok)
         case .updating: StatusPill(text: "Rolling", color: accent, pulses: true)
+        case .failed: StatusPill(text: "Failed", color: Theme.bad)
         case .scaled: StatusPill(text: "Stopped", color: Theme.warn)
         case .degraded: StatusPill(text: "Degraded", color: Theme.bad)
         }

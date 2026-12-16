@@ -492,28 +492,47 @@ struct RolloutBanner: View {
     let name: String
     let ready: Int
     let total: Int
+    /// Set when the deployment controller has given up on this rollout. The
+    /// banner then says so, in the error color, instead of a percentage that
+    /// reads as "still going" (a stuck rollout used to sit at "0%" for ever).
+    var failure: String? = nil
     var onDismiss: (() -> Void)? = nil
-    @Environment(\.clusterAccent) private var accent
+    @Environment(\.clusterAccent) private var clusterAccent
 
     private var fraction: Double { total > 0 ? Double(ready) / Double(total) : 0 }
+    private var accent: Color { failure == nil ? clusterAccent : Theme.bad }
 
     var body: some View {
         HStack(spacing: 10) {
             ProgressRing(fraction: fraction)
+                .environment(\.clusterAccent, accent)
 
-            (Text(name).bold() + Text(" rolling out — \(ready) of \(total) replicas ready"))
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            Group {
+                if let failure {
+                    Text(name).bold() + Text(" rollout failed — \(ready) of \(total) replicas ready. \(failure)")
+                } else {
+                    Text(name).bold() + Text(" rolling out — \(ready) of \(total) replicas ready")
+                }
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.text)
+            .lineLimit(failure == nil ? 1 : 2)
+            .truncationMode(.middle)
+            .help(failure ?? "")
 
             Spacer(minLength: 8)
 
-            Text("\(Int((fraction * 100).rounded()))%")
-                .font(.system(size: 12.5, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(accent)
-                .contentTransition(.numericText())
+            Group {
+                if failure != nil {
+                    Text("Failed")
+                } else {
+                    Text("\(Int((fraction * 100).rounded()))%")
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(.system(size: 12.5, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(accent)
 
             if let onDismiss {
                 Button(action: onDismiss) {
@@ -538,7 +557,8 @@ struct RolloutBanner: View {
         .animation(.easeInOut(duration: 0.5), value: ready)
         .animation(.easeInOut(duration: 0.5), value: total)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name) rolling out, \(ready) of \(total) replicas ready")
+        .accessibilityLabel(failure.map { "\(name) rollout failed, \(ready) of \(total) replicas ready. \($0)" }
+                            ?? "\(name) rolling out, \(ready) of \(total) replicas ready")
     }
 }
 
