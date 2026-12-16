@@ -15,8 +15,8 @@ struct CronJobsListView: View {
         FilterField(prompt: "Filter cronjobs…", text: $state.cronJobSearch)
         List(state.filteredCronJobs) { cj in
             CronJobRow(cronJob: cj, showNamespace: state.allNamespaces)
-                .vnextRow(isSelected: state.selectedCronJob?.id == cj.id)
                 .favouriteRow(.cronjob, namespace: cj.namespace, name: cj.name)
+                .vnextRow(isSelected: state.selectedCronJob?.id == cj.id)
                 .onTapGesture { state.selectedCronJob = cj }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

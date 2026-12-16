@@ -58,8 +58,8 @@ struct DeploymentsListView: View {
         FilterField(prompt: "Filter deployments…", text: $state.deploymentSearch)
         List(state.filteredDeployments) { dep in
             DeploymentRow(deployment: dep, showNamespace: state.allNamespaces)
-                .vnextRow(isSelected: state.selectedDeployment?.id == dep.id)
                 .favouriteRow(.deployment, namespace: dep.namespace, name: dep.name)
+                .vnextRow(isSelected: state.selectedDeployment?.id == dep.id)
                 .onTapGesture { state.selectedDeployment = dep }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

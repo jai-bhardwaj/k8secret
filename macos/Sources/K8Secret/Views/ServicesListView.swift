@@ -59,8 +59,8 @@ struct ServicesListView: View {
         ListColumnHeader(columns: [("Name", nil), ("Cluster IP", 92), ("Ports", 62)])
         List(state.filteredServices) { svc in
             ServiceRow(service: svc, showNamespace: state.allNamespaces)
-                .vnextRow(isSelected: state.selectedService?.id == svc.id)
                 .favouriteRow(.service, namespace: svc.namespace, name: svc.name)
+                .vnextRow(isSelected: state.selectedService?.id == svc.id)
                 .onTapGesture { state.selectedService = svc }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)

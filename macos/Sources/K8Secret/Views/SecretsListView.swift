@@ -59,8 +59,8 @@ struct SecretsListView: View {
         ListColumnHeader(columns: [("Name", nil), ("Keys", 46), ("Age", 44)])
         List(state.filteredSecrets) { secret in
             SecretRow(secret: secret, showNamespace: state.allNamespaces)
-                .vnextRow(isSelected: state.selectedSecret?.id == secret.id)
                 .favouriteRow(.secret, namespace: secret.namespace, name: secret.name)
+                .vnextRow(isSelected: state.selectedSecret?.id == secret.id)
                 .onTapGesture { state.selectedSecret = secret }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Theme.line)
