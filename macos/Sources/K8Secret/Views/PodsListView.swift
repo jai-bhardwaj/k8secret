@@ -56,6 +56,18 @@ struct PodsListView: View {
             subtitle: "\(state.pods.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter pods…", text: $state.podSearch)
+        if state.podsUnhealthyOnly {
+            HStack(spacing: 6) {
+                Text("Showing unhealthy pods only")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.text2)
+                Spacer()
+                Button("Show all") { state.podsUnhealthyOnly = false }
+                    .buttonStyle(Theme.SoftPill())
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+        }
         List(state.filteredPods) { pod in
             PodRow(pod: pod, metrics: state.metrics(for: pod.name),
                    showNamespace: state.allNamespaces)
@@ -161,7 +173,8 @@ struct PodRow: View {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: 9))
             }
-            .foregroundStyle(pod.readyCount == pod.totalCount && pod.totalCount > 0 ? Theme.ok : Theme.warn)
+            .foregroundStyle(pod.phase == "Succeeded" ? Theme.text3
+                             : (pod.readyCount == pod.totalCount && pod.totalCount > 0 ? Theme.ok : Theme.warn))
 
             if pod.restarts > 0 {
                 HStack(spacing: 3) {
@@ -246,7 +259,9 @@ struct PodRow: View {
     /// wearing system colours that ignore the canvas.
     private var phaseIcon: some View {
         Circle()
-            .fill(pod.readyCount == pod.totalCount ? phaseColor : Theme.warn)
+            .fill(pod.isRestartLooping ? Theme.bad
+                  // A finished job pod has 0 ready containers by design.
+                  : (pod.readyCount == pod.totalCount || pod.phase == "Succeeded" ? phaseColor : Theme.warn))
             .frame(width: 8, height: 8)
     }
 
@@ -254,14 +269,14 @@ struct PodRow: View {
     private var phaseBadge: some View {
         // Short words like "Running"/"Succeeded" were free to hyphenate in a
         // narrow column, same as the service type badge did.
-        Text(pod.isCrashLooping ? "CrashLoop" : pod.phase)
+        Text(pod.isRestartLooping ? "CrashLoop" : pod.phase)
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(pod.isCrashLooping ? Theme.bad : phaseColor)
+            .foregroundStyle(pod.isRestartLooping ? Theme.bad : phaseColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background((pod.isCrashLooping ? Theme.bad : phaseColor).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .background((pod.isRestartLooping ? Theme.bad : phaseColor).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var phaseColor: Color {

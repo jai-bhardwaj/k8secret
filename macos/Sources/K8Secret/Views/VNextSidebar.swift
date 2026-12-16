@@ -253,11 +253,24 @@ struct VNextSidebar: View {
                     .transition(.opacity.combined(with: .move(edge: .leading)))
             }
         }
-        .onHover { inside in
-            guard state.sidebarCollapsed || autoCollapsed else { return }
-            setFlyout(inside)
-        }
+        // Hovering the collapsed rail no longer opens the flyout: it popped
+        // open whenever the pointer crossed the window's edge and shoved the
+        // icons around. It opens only on ⌘\ or the sidebar button, and closes
+        // when the pointer leaves it or a destination is picked.
         .animation(Theme.easeOut, value: collapsed)
+        // Below the breakpoint the rail is forced, so collapsing did nothing
+        // and ⌘\ seemed dead. There the toggle opens and closes the flyout.
+        .onChange(of: state.sidebarToggleRequest) {
+            if autoCollapsed {
+                hoverGen += 1
+                withAnimation(Theme.easeOut) { flyout.toggle() }
+            } else {
+                withAnimation(Theme.easeOut) { state.sidebarCollapsed.toggle() }
+            }
+        }
+        .onChange(of: state.selectedDestination) {
+            if flyout { withAnimation(Theme.easeOut) { flyout = false } }
+        }
         .zIndex(20)
     }
 

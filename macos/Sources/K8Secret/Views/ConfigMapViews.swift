@@ -203,7 +203,7 @@ struct ConfigMapDetailView: View {
     private func header(_ cm: K8sConfigMap) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                DetailBreadcrumb(type: "configmaps")
+                DetailBreadcrumb(type: "configmaps", namespace: cm.namespace)
                     .padding(.bottom, 2)
                 Text(cm.name)
                     .font(.system(size: 15, weight: .bold, design: .monospaced))

@@ -156,23 +156,9 @@ struct BulkImportSheet: View {
     }
 
     private func parseEnv(_ text: String) -> [(String, String)] {
-        var result: [(String, String)] = []
-        for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            if let eqIdx = trimmed.firstIndex(of: "=") {
-                let key = String(trimmed[trimmed.startIndex..<eqIdx]).trimmingCharacters(in: .whitespaces)
-                var value = String(trimmed[trimmed.index(after: eqIdx)...]).trimmingCharacters(in: .whitespaces)
-                // Strip surrounding quotes
-                if (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
-                   (value.hasPrefix("'") && value.hasSuffix("'")) {
-                    value = String(value.dropFirst().dropLast())
-                }
-                if !key.isEmpty {
-                    result.append((key, value))
-                }
-            }
-        }
+        // The same parser Export's output is written for, so an exported .env
+        // imports back unchanged — multi-line values included.
+        let result = EnvExport.parse(text)
         if result.isEmpty && !text.isEmpty {
             parseError = "No valid KEY=VALUE pairs found"
         }

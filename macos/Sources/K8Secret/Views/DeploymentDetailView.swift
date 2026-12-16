@@ -38,7 +38,7 @@ struct DeploymentDetailView: View {
     private func deploymentDetail(_ dep: K8sDeployment) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                DetailBreadcrumb(type: "deployments")
+                DetailBreadcrumb(type: "deployments", namespace: dep.namespace)
                 headerSection(dep)
             }
             .padding(.horizontal, 24)
@@ -171,7 +171,7 @@ struct DeploymentDetailView: View {
         Button("Restart") {
             state.confirm(
                 title: "Restart \(dep.name)?",
-                message: "A rolling restart replaces every pod in this deployment, one batch at a time.",
+                message: "In \(dep.namespace). A rolling restart replaces every pod in this deployment, one batch at a time.",
                 confirmLabel: "Restart",
                 destructive: false
             ) { await state.restartDeployment(dep) }
