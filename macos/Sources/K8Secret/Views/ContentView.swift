@@ -121,7 +121,7 @@ struct ContentView: View {
                 // so glass in it samples the desktop instead of this canvas.
                 ZStack {
                     if state.showYAMLEditor {
-                        scrim { state.showYAMLEditor = false }
+                        scrim { state.requestCloseYAMLEditor() }
                         YAMLEditorView()
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
                     }
@@ -953,7 +953,7 @@ struct NamespaceMenuPanel: View {
                                     }
                                     close()
                                 }
-                                .favouriteRow(.namespace, namespace: "", name: ns.name)
+                                .favouriteRow(.namespace, namespace: "", name: ns.name, inGutter: false)
                                 .id(ns.id)
                             }
                         }
@@ -1343,22 +1343,48 @@ struct ConfirmDialogView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Spacer()
+                // Return answers with the safe choice when the action is
+                // destructive: a delete, a replace or a scale-to-zero must be
+                // clicked, never fallen into by a stray Return. Escape always
+                // cancels. Non-destructive confirmations keep Return = confirm.
                 Button("Cancel") { state.cancelConfirmation() }
                     .buttonStyle(Theme.SoftPill())
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(action.destructive ? .defaultAction : .cancelAction)
                 Button(action.confirmLabel) {
                     let work = action.action
                     state.confirmAction = nil
                     Task { await work() }
                 }
                 .buttonStyle(DangerAwarePill(destructive: action.destructive))
-                .keyboardShortcut(.defaultAction)
+                .modifier(DefaultActionIf(enabled: !action.destructive))
             }
             .padding(.top, 8)
+            // Escape for the destructive case, where Cancel holds Return. A
+            // button with no size and no label: it exists for its shortcut.
+            .background {
+                if action.destructive {
+                    Button("") { state.cancelConfirmation() }
+                        .keyboardShortcut(.cancelAction)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .padding(24)
         .frame(width: 430)
         .popGlass(radius: 22)
+        // Take the keyboard from whatever had it. A text view under the dialog
+        // (the YAML editor, a filter field) otherwise keeps first responder,
+        // and Return typed a newline into it instead of answering the dialog.
+        .onAppear { NSApplication.shared.keyWindow?.makeFirstResponder(nil) }
+    }
+
+    private struct DefaultActionIf: ViewModifier {
+        let enabled: Bool
+        func body(content: Content) -> some View {
+            if enabled { content.keyboardShortcut(.defaultAction) } else { content }
+        }
     }
 
     /// White pill; destructive actions keep the white pill but speak in red —

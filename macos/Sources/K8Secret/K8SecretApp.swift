@@ -20,9 +20,26 @@ struct ClusterRef: Hashable, Codable {
 
 @main
 struct K8SecretApp: App {
+    /// Every text field in this app holds something a machine reads back
+    /// byte for byte: YAML, secret values, keys, names. macOS's typing
+    /// conveniences rewrite what is typed — `"` becomes `“`, `--` becomes `—`,
+    /// a word gets "corrected" — so a password with a quote in it was stored
+    /// as a different password, and quoted YAML stopped parsing. Text views
+    /// read these defaults when they are created; set in this app's own
+    /// domain they win over the system-wide setting, for this app only.
+    static func disableTextSubstitutions(_ defaults: UserDefaults = .standard) {
+        for key in ["NSAutomaticQuoteSubstitutionEnabled",
+                    "NSAutomaticDashSubstitutionEnabled",
+                    "NSAutomaticTextReplacementEnabled",
+                    "NSAutomaticSpellingCorrectionEnabled"] {
+            defaults.set(false, forKey: key)
+        }
+    }
+
     init() {
         SettingsView.apply(
             appearanceOverride: UserDefaults.standard.string(forKey: "appearanceOverride") ?? "system")
+        Self.disableTextSubstitutions()
         // vNext canvas chrome: every window becomes one gradient world — the
         // titlebar is transparent and content extends under it. Applied on
         // every key/became-visible transition (idempotent) because a

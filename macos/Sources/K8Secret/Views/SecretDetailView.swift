@@ -561,6 +561,7 @@ struct EditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var value: String = ""
     @FocusState private var isFocused: Bool
+    @State private var confirmingDiscard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -608,7 +609,10 @@ struct EditSheet: View {
                         .foregroundStyle(Theme.warn)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }
+                // Escape no longer throws a typed value away unasked.
+                Button("Cancel") {
+                    if value != initialValue { confirmingDiscard = true } else { dismiss() }
+                }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     onSave(value)
@@ -625,6 +629,12 @@ struct EditSheet: View {
             value = initialValue
             isFocused = true
         }
+        .alert("Discard your edit to \(key)?", isPresented: $confirmingDiscard) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { dismiss() }
+        } message: {
+            Text("The new value hasn't been staged.")
+        }
     }
 }
 
@@ -639,6 +649,7 @@ struct AddKeySheet: View {
     @State private var value = ""
     @FocusState private var keyFieldFocused: Bool
     @FocusState private var valueFieldFocused: Bool
+    @State private var confirmingDiscard = false
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespaces) }
     private var isDuplicate: Bool { !trimmedKey.isEmpty && state.keyExists(trimmedKey) }
@@ -700,7 +711,9 @@ struct AddKeySheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") {
+                    if !key.isEmpty || !value.isEmpty { confirmingDiscard = true } else { dismiss() }
+                }
                     .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     onAdd(trimmedKey, value)
@@ -714,5 +727,11 @@ struct AddKeySheet: View {
         .padding(24)
         .frame(width: 580)
         .onAppear { keyFieldFocused = true }
+        .alert("Discard this new key?", isPresented: $confirmingDiscard) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { dismiss() }
+        } message: {
+            Text("It hasn't been staged.")
+        }
     }
 }

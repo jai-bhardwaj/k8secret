@@ -297,43 +297,66 @@ struct VNextRow: ViewModifier {
 }
 
 /// The star that pins a row to the top of its list (issue #11): filled when
-/// starred, offered on hover, and in the row's right-click menu. Drawn in the
-/// row's leading padding so the columns stay lined up with their headers.
+/// starred, offered on hover, and in the row's right-click menu. In list rows
+/// it sits in its own fixed leading slot, inside the row highlight, so it never
+/// touches the name and nothing shifts when it appears. The namespace menu
+/// keeps it in the row's leading padding (`inGutter: false`).
 struct FavouriteRow: ViewModifier {
     @Environment(AppState.self) private var state
     let kind: Favourites.Kind
     let namespace: String
     let name: String
+    var inGutter = true
     @State private var hovering = false
+
+    /// Width the star slot takes in list rows; ListColumnHeader matches it.
+    static let gutter: CGFloat = 18
 
     func body(content: Content) -> some View {
         let starred = state.isFavourite(kind, namespace: namespace, name: name)
-        content
-            .overlay(alignment: .leading) {
-                if starred || hovering {
-                    Button {
-                        state.toggleFavourite(kind, namespace: namespace, name: name)
-                    } label: {
-                        Image(systemName: starred ? "star.fill" : "star")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(starred ? Theme.warn : Theme.text3)
-                            .frame(width: 8, height: 18)
-                            .contentShape(Rectangle())
+        Group {
+            if inGutter {
+                HStack(spacing: 0) {
+                    star(starred: starred, visible: starred || hovering)
+                        .frame(width: Self.gutter, alignment: .leading)
+                    content
+                }
+            } else {
+                content
+                    .overlay(alignment: .leading) {
+                        star(starred: starred, visible: starred || hovering)
                     }
-                    .buttonStyle(.plain)
-                    .help(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
-                    .accessibilityLabel(starred ? "Remove \(name) from favourites" : "Add \(name) to favourites")
-                }
             }
-            .onHover { hovering = $0 }
-            .contextMenu {
-                Button {
-                    state.toggleFavourite(kind, namespace: namespace, name: name)
-                } label: {
-                    Label(starred ? "Remove from Favourites" : "Add to Favourites",
-                          systemImage: starred ? "star.slash" : "star")
-                }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button {
+                state.toggleFavourite(kind, namespace: namespace, name: name)
+            } label: {
+                Label(starred ? "Remove from Favourites" : "Add to Favourites",
+                      systemImage: starred ? "star.slash" : "star")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func star(starred: Bool, visible: Bool) -> some View {
+        if visible {
+            Button {
+                state.toggleFavourite(kind, namespace: namespace, name: name)
+            } label: {
+                Image(systemName: starred ? "star.fill" : "star")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(starred ? Theme.warn : Theme.text3)
+                    .frame(width: 14, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
+            .accessibilityLabel(starred ? "Remove \(name) from favourites" : "Add \(name) to favourites")
+        } else {
+            Color.clear.frame(width: 14, height: 20)
+        }
     }
 }
 
@@ -342,8 +365,9 @@ extension View {
         modifier(VNextRow(isSelected: isSelected, hoverKey: hoverKey))
     }
 
-    func favouriteRow(_ kind: Favourites.Kind, namespace: String, name: String) -> some View {
-        modifier(FavouriteRow(kind: kind, namespace: namespace, name: name))
+    func favouriteRow(_ kind: Favourites.Kind, namespace: String, name: String,
+                      inGutter: Bool = true) -> some View {
+        modifier(FavouriteRow(kind: kind, namespace: namespace, name: name, inGutter: inGutter))
     }
 
     /// Arrow-key selection for the custom lists. The native List selection is
@@ -492,28 +516,47 @@ struct RolloutBanner: View {
     let name: String
     let ready: Int
     let total: Int
+    /// Set when the deployment controller has given up on this rollout. The
+    /// banner then says so, in the error color, instead of a percentage that
+    /// reads as "still going" (a stuck rollout used to sit at "0%" for ever).
+    var failure: String? = nil
     var onDismiss: (() -> Void)? = nil
-    @Environment(\.clusterAccent) private var accent
+    @Environment(\.clusterAccent) private var clusterAccent
 
     private var fraction: Double { total > 0 ? Double(ready) / Double(total) : 0 }
+    private var accent: Color { failure == nil ? clusterAccent : Theme.bad }
 
     var body: some View {
         HStack(spacing: 10) {
             ProgressRing(fraction: fraction)
+                .environment(\.clusterAccent, accent)
 
-            (Text(name).bold() + Text(" rolling out — \(ready) of \(total) replicas ready"))
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            Group {
+                if let failure {
+                    Text(name).bold() + Text(" rollout failed — \(ready) of \(total) replicas ready. \(failure)")
+                } else {
+                    Text(name).bold() + Text(" rolling out — \(ready) of \(total) replicas ready")
+                }
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.text)
+            .lineLimit(failure == nil ? 1 : 2)
+            .truncationMode(.middle)
+            .help(failure ?? "")
 
             Spacer(minLength: 8)
 
-            Text("\(Int((fraction * 100).rounded()))%")
-                .font(.system(size: 12.5, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(accent)
-                .contentTransition(.numericText())
+            Group {
+                if failure != nil {
+                    Text("Failed")
+                } else {
+                    Text("\(Int((fraction * 100).rounded()))%")
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(.system(size: 12.5, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(accent)
 
             if let onDismiss {
                 Button(action: onDismiss) {
@@ -538,7 +581,8 @@ struct RolloutBanner: View {
         .animation(.easeInOut(duration: 0.5), value: ready)
         .animation(.easeInOut(duration: 0.5), value: total)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name) rolling out, \(ready) of \(total) replicas ready")
+        .accessibilityLabel(failure.map { "\(name) rollout failed, \(ready) of \(total) replicas ready. \($0)" }
+                            ?? "\(name) rolling out, \(ready) of \(total) replicas ready")
     }
 }
 
@@ -563,6 +607,8 @@ struct ListColumnHeader: View {
         .kerning(0.8)
         .foregroundStyle(Theme.text3)
         .padding(.horizontal, 16)
+        // Rows start after the favourite star's slot; keep NAME over the names.
+        .padding(.leading, FavouriteRow.gutter)
         .padding(.bottom, 6)
     }
 }
