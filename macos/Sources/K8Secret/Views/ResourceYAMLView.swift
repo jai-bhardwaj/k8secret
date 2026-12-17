@@ -11,6 +11,9 @@ struct ResourceYAMLView: View {
     let type: ResourceType
     let namespace: String
     let name: String
+    /// When set, the tab offers Edit, which opens the YAML editor. This keeps
+    /// one YAML place per resource: read here, edit from here.
+    var onEdit: (() -> Void)? = nil
 
     @State private var yaml = ""
     @State private var failure: String?
@@ -30,6 +33,14 @@ struct ResourceYAMLView: View {
                         .foregroundStyle(Theme.text3)
                 }
                 Spacer()
+                if let onEdit {
+                    Button(action: onEdit) {
+                        Label("Edit", systemImage: "pencil")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(Theme.SoftPill())
+                    .help("Edit this resource's YAML")
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(yaml, forType: .string)

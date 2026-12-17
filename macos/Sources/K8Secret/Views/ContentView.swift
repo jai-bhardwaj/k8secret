@@ -233,7 +233,8 @@ struct ContentView: View {
                         Spacer()
                         HStack {
                             Spacer()
-                            ToastView(message: msg, isError: state.toastIsError)
+                            ToastView(message: msg, isError: state.toastIsError,
+                                      onClose: state.toastIsError ? { state.dismissToast() } : nil)
                                 .padding(.horizontal, 20)
                                 .padding(.bottom, 40)
                         }
@@ -274,13 +275,23 @@ struct ContentView: View {
         // Every accent in this window follows its cluster's canvas.
         .environment(\.clusterAccent, state.clusterTint.accent(scheme))
         .sheet(isPresented: Binding(
-            get: { UpdateChecker.shared.sheetRequested },
-            set: { UpdateChecker.shared.sheetRequested = $0 }
+            get: {
+                let checker = UpdateChecker.shared
+                return UpdateChecker.shouldPresent(
+                    requested: checker.sheetRequested,
+                    target: checker.sheetWindowNumber,
+                    window: hostWindow?.windowNumber,
+                    clusterWindows: ClusterWindowRegistry.numbers)
+            },
+            set: { if !$0 { UpdateChecker.shared.sheetRequested = false } }
         )) {
             UpdateSheetView(checker: UpdateChecker.shared)
                 .environment(state)
         }
-        .background(WindowReader { hostWindow = $0 })
+        .background(WindowReader { window in
+            hostWindow = window
+            ClusterWindowRegistry.register(window)
+        })
         .task {
             UITestTour.startIfRequested(state: state)
             // The launch is a first impression, not a per-window tax. Windows
@@ -956,7 +967,7 @@ struct NamespaceMenuPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("NAMESPACE")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .kerning(0.8)
                     .foregroundStyle(Theme.text3)
                 Spacer()
@@ -1209,7 +1220,7 @@ struct ClusterSwitcherPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("CLUSTER")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .kerning(0.8)
                     .foregroundStyle(Theme.text3)
                 Spacer()
@@ -1268,7 +1279,7 @@ struct ClusterSwitcherPanel: View {
                             ForEach(Array(matches.enumerated()), id: \.element) { index, ctx in
                                 if leadCount > 0, index == 0 || index == leadCount {
                                     Text(index == 0 ? "RECENT" : "ALL CLUSTERS")
-                                        .font(.system(size: 9, weight: .semibold))
+                                        .font(.system(size: 10, weight: .semibold))
                                         .kerning(0.8)
                                         .foregroundStyle(Theme.text3)
                                         .padding(.horizontal, 12)
@@ -1569,6 +1580,8 @@ struct WindowConfigurator: NSViewRepresentable {
 struct ToastView: View {
     let message: String
     let isError: Bool
+    /// Errors carry a close button, since they no longer time out.
+    var onClose: (() -> Void)? = nil
     // Scheme from AppKit's effectiveAppearance, not the environment: both the
     // colorScheme environment and dynamic NSColors misreport inside this
     // transition subtree (observed light in a provably dark window).
@@ -1584,10 +1597,24 @@ struct ToastView: View {
             Text(message)
                 .font(.system(size: 12.5))
                 .lineLimit(3)
-                .padding(.horizontal, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, onClose == nil ? 12 : 4)
                 .padding(.vertical, 10)
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.text(scheme).opacity(0.75))
+                .padding(.trailing, 8)
+                .help("Close")
+                .accessibilityLabel("Close error")
+            }
         }
-        .frame(maxWidth: 340, alignment: .leading)
+        .frame(maxWidth: 360, alignment: .leading)
         .fixedSize(horizontal: true, vertical: true)
         .background {
             // Glass toast: material + veil, colors scheme-resolved by hand
@@ -1605,6 +1632,7 @@ struct ToastView: View {
                 )
         }
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(isError ? "Error" : "Done"): \(message)")
     }
 }

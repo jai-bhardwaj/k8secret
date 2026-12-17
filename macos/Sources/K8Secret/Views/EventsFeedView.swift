@@ -18,7 +18,7 @@ struct EventsFeedView: View {
                     Text("Events").font(.title3.weight(.bold))
                     Text("\(state.context) · all namespaces · newest first")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.text3)
                 }
                 Spacer()
                 Toggle("Warnings only", isOn: $warningsOnly)
@@ -83,12 +83,12 @@ struct EventFeedRow: View {
                     if event.count > 1 {
                         Text("×\(event.count)")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                     }
                     if !event.about.isEmpty {
                         Text("· \(event.about)")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }

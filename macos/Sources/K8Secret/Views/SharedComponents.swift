@@ -96,10 +96,10 @@ struct NamespaceBadge: View {
 
     var body: some View {
         Text(name)
-            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.text2)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
             .lineLimit(1)
     }
@@ -293,6 +293,11 @@ struct VNextRow: ViewModifier {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .motion(Motion.stateChange, value: hovering)
+            // VoiceOver reads a row as one item ("api-gateway, payments, 3 of
+            // 3 ready") that opens on activate and says when it's selected,
+            // instead of a scatter of loose labels with no action.
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -417,12 +422,12 @@ struct EmptyPane: View {
         VStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 26))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             Text(title)
                 .font(.system(size: 13.5, weight: .bold))
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
         }
@@ -467,7 +472,7 @@ struct UnderlineTabBar<Tab: Hashable>: View {
             Button(action: action) {
                 Text(label)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isActive ? Color.primary : (hovering ? Color.secondary : Color.secondary.opacity(0.7)))
+                    .foregroundStyle(isActive ? Color.primary : (hovering ? Theme.text2 : Theme.text3))
                     .padding(.horizontal, 13)
                     .padding(.top, 7)
                     .padding(.bottom, 9)

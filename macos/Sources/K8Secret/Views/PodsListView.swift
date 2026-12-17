@@ -21,7 +21,7 @@ struct PodsListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading pods...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,6 +122,8 @@ struct PodRow: View {
                 Text(pod.name)
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(pod.name)
 
                 if showNamespace { NamespaceBadge(name: pod.namespace) }
 
@@ -131,7 +133,7 @@ struct PodRow: View {
 
                 Text(pod.age)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
             }
 
             // Row 2: metrics chips (only for running pods with metrics)
@@ -191,7 +193,7 @@ struct PodRow: View {
                     Image(systemName: "shippingbox")
                         .font(.system(size: 9))
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
             }
         }
         .font(.system(size: 10.5, design: .monospaced))

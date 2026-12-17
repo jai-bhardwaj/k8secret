@@ -290,7 +290,7 @@ struct OverviewView: View {
             Text(title.uppercased())
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(0.8)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             content()
         }
     }

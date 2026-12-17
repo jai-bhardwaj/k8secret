@@ -50,13 +50,15 @@ struct IngressRow: View {
                 Text(ingress.name)
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(ingress.name)
                 if showNamespace { NamespaceBadge(name: ingress.namespace) }
                 Spacer(minLength: 4)
                 StatusPill(text: ingress.tls ? "TLS" : "no TLS",
                            color: ingress.tls ? Theme.ok : Theme.warn)
                 Text(ingress.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
             MetricChip(icon: "globe", text: ingress.primaryHost, hue: nil, truncates: true)
@@ -138,7 +140,7 @@ struct IngressDetailView: View {
             Text(title.uppercased())
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(0.8)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             content()
         }
     }
@@ -150,7 +152,7 @@ struct IngressDetailView: View {
                 Text("PATH").frame(maxWidth: .infinity, alignment: .leading)
                 Text("SERVICE")
             }
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10.5, weight: .semibold))
             .kerning(0.5)
             .foregroundStyle(Theme.text3)
             .padding(.bottom, 6)
@@ -159,7 +161,7 @@ struct IngressDetailView: View {
                 HStack(spacing: 12) {
                     Text(rule.host)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .lineLimit(1)
                     Text(rule.path)
                         .lineLimit(1)
@@ -212,7 +214,7 @@ struct KVGrid: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 GridRow {
                     Text(row.0)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                         .gridColumnAlignment(.leading)
                     Text(row.1)

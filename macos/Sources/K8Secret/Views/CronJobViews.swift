@@ -54,6 +54,8 @@ struct CronJobRow: View {
                 Text(cronJob.name)
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(cronJob.name)
                 if showNamespace {
                     NamespaceBadge(name: cronJob.namespace)
                 }
@@ -61,7 +63,7 @@ struct CronJobRow: View {
                 statusPill
                 Text(cronJob.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
             HStack(spacing: 6) {
@@ -69,7 +71,7 @@ struct CronJobRow: View {
                 Spacer(minLength: 4)
                 Text("last \(cronJob.lastRun)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
         }
         .padding(.vertical, 3)
@@ -205,7 +207,7 @@ struct CronJobDetailView: View {
                     Text("RESULT").frame(width: 100, alignment: .leading)
                     Text("DURATION").frame(width: 80, alignment: .leading)
                 }
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .kerning(0.5)
                 .foregroundStyle(Theme.text3)
                 ForEach(Array(runs)) { run in
@@ -240,7 +242,7 @@ struct CronJobDetailView: View {
              ? "Suspended — scheduled runs are skipped until you resume. Anything already running finishes normally."
              : "Run now starts a job outside the schedule; the scheduled runs are unaffected.")
             .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Theme.text3)
     }
 
     private func toggleSuspend(_ cj: K8sCronJob) {

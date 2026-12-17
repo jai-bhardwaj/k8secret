@@ -117,12 +117,12 @@ struct ServiceDetailView: View {
 
                 Label("\(svc.ports.count) port\(svc.ports.count == 1 ? "" : "s")", systemImage: "arrow.left.arrow.right")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
 
                 Label(svc.age, systemImage: "clock")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
             }
         }
@@ -194,7 +194,7 @@ struct ServiceDetailView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                     }
                     .buttonStyle(.plain)
                 }
@@ -203,7 +203,7 @@ struct ServiceDetailView: View {
                     ProgressView().controlSize(.small)
                     Text("Starting port forward…")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
                 .accessibilityLabel("Port forward starting")
             } else if existing?.status == .reconnecting {
@@ -243,7 +243,7 @@ struct ServiceDetailView: View {
                     if let reason = failed.error {
                         Text(reason)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                             .lineLimit(2)
                             .textSelection(.enabled)
                     }
@@ -299,7 +299,7 @@ struct ServiceDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                 Text(value)
                     .font(.system(size: 12, design: .monospaced))
                     .lineLimit(1)
@@ -362,12 +362,12 @@ struct ServiceDetailView: View {
             portChip("\(port.port)", color: Theme.cpu, label: "Port")
             Image(systemName: "arrow.right")
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             portChip(port.targetPort, color: Theme.ok, label: "Target")
             if let np = port.nodePort {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                 portChip("\(np)", color: Theme.warn, label: "Node")
             }
         }
@@ -378,7 +378,7 @@ struct ServiceDetailView: View {
         portForwardMiniButton(svc, port: port)
         Text(port.protocol_)
             .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.text2)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -392,7 +392,7 @@ struct ServiceDetailView: View {
                 .foregroundStyle(color)
             Text(label)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -435,7 +435,7 @@ struct ServiceDetailView: View {
                     ProgressView().controlSize(.mini).scaleEffect(0.6)
                     Text("starting")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
                 .accessibilityLabel("Port forward starting")
 
@@ -501,7 +501,7 @@ struct ServiceDetailView: View {
                         Text(key)
                             .foregroundStyle(Theme.cpu)
                         Text("=")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                         Text(value)
                             .foregroundStyle(.primary)
                     }
@@ -548,7 +548,7 @@ struct ServiceDetailView: View {
                                 Spacer()
                                 Text(pod.podIP.isEmpty ? "—" : pod.podIP)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Theme.text3)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Text(pod.ready)
