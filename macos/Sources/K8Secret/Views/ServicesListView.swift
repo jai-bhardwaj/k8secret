@@ -21,7 +21,7 @@ struct ServicesListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading services...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

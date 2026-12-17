@@ -21,7 +21,7 @@ struct DeploymentsListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading deployments...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -110,12 +110,14 @@ struct DeploymentRow: View {
                 Text(deployment.name)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(deployment.name)
                 if showNamespace { NamespaceBadge(name: deployment.namespace) }
                 Spacer(minLength: 4)
                 statusPill
                 Text(deployment.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
             HStack(spacing: 6) {

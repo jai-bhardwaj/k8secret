@@ -133,7 +133,7 @@ struct CommandPaletteView: View {
 
             if items.isEmpty {
                 Text("No matches.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .padding(20)
             } else {
                 ScrollView {
@@ -165,7 +165,7 @@ struct CommandPaletteView: View {
             Image(systemName: item.icon)
                 .font(.system(size: 13))
                 .frame(width: 20)
-                .foregroundStyle(isHighlighted ? accent : Color.secondary)
+                .foregroundStyle(isHighlighted ? accent : Theme.text2)
             Text(item.title)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -173,7 +173,7 @@ struct CommandPaletteView: View {
             if !item.subtitle.isEmpty {
                 Text(item.subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(-1)

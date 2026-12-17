@@ -475,7 +475,7 @@ struct DeploymentDetailView: View {
                     Text("RESTARTS").frame(width: 72, alignment: .leading)
                     Spacer().frame(width: 56)
                 }
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .kerning(0.5)
                 .foregroundStyle(Theme.text3)
                 ForEach(pods) { pod in
@@ -541,11 +541,11 @@ func labelsSection(_ labels: [String: String]) -> some View {
             ForEach(labels.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
                 HStack(spacing: 4) {
                     Text(key)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text("=")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.text3)
                     Text(value)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -599,7 +599,7 @@ struct EventsSectionView: View {
                 }
                 Text(event.message)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .lineLimit(3)
             }
 
@@ -608,7 +608,7 @@ struct EventsSectionView: View {
             if let last = event.lastSeen {
                 Text(formatAge(last))
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
             }
         }
         .padding(8)

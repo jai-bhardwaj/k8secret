@@ -128,7 +128,7 @@ struct PodDetailView: View {
 
                 Label(pod.ready + " ready", systemImage: "checkmark.circle")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
 
                 if pod.restarts > 0 {
@@ -140,7 +140,7 @@ struct PodDetailView: View {
 
                 Label(pod.age, systemImage: "clock")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
             }
         }
@@ -294,7 +294,7 @@ struct PodDetailView: View {
                     .truncationMode(.tail)
                 Text(container.image)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .lineLimit(1)
             }
 

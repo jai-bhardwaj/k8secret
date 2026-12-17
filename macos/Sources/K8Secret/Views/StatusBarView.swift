@@ -72,15 +72,15 @@ struct StatusBarView: View {
 
             statusDivider
 
-            Text(state.liveUpdatesInterrupted ? "watch: retrying" : "watch: live")
+            Text(state.liveUpdatesInterrupted ? "Live updates reconnecting…" : "Live updates")
                 .font(.system(size: 11))
-                .foregroundStyle(state.liveUpdatesInterrupted ? Theme.warn : Color.secondary)
+                .foregroundStyle(state.liveUpdatesInterrupted ? Theme.warn : Theme.text2)
 
             if full, let updated = state.lastUpdated {
                 statusDivider
                 Text("refreshed \(formatAge(updated)) ago")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
 
@@ -88,7 +88,7 @@ struct StatusBarView: View {
                 statusDivider
                 Text("K8s \(state.k8sVersion)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .lineLimit(1)
             }
         }
@@ -107,7 +107,7 @@ struct StatusBarView: View {
 
             Text("v\(AppConstants.version)")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
                 .monospacedDigit()
         }
     }
@@ -169,7 +169,7 @@ struct StatusBarView: View {
         HStack(spacing: 5) {
             Text(label)
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
 
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1.5)
@@ -201,15 +201,15 @@ struct StatusBarView: View {
             if sfSymbol {
                 Image(systemName: icon)
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             } else {
                 Text("⎈")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
             Text(text)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
         }
     }
 

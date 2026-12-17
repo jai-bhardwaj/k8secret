@@ -123,7 +123,7 @@ struct EnvExportSheet: View {
                 .font(.system(size: 13, weight: .semibold))
             Text("\(pairs.count) keys\(stagedNote.map { " — \($0)" } ?? ""). This is plaintext: treat the result like the secrets themselves.")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
 
             Text("PREVIEW")
                 .font(.system(size: 10, weight: .semibold))

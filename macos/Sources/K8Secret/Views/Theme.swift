@@ -99,7 +99,7 @@ enum Theme {
     // wash of the canvas's own hue rather than as grey — "green on green".
     // These carry enough weight to stay legible on every tint.
     static let text2 = dynamicA(light: 0x241640, lightA: 0.80, dark: 0xFFFFFF, darkA: 0.80)
-    static let text3 = dynamicA(light: 0x241640, lightA: 0.60, dark: 0xFFFFFF, darkA: 0.58)
+    static let text3 = dynamicA(light: 0x241640, lightA: 0.70, dark: 0xFFFFFF, darkA: 0.70)
 
     // MARK: - Surfaces (translucent washes on the canvas — no opaque panels)
 

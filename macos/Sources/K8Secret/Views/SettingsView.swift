@@ -161,7 +161,7 @@ struct FeedbackSheet: View {
             Text("Send feedback").font(.system(size: 13, weight: .semibold))
             Text("What's broken, confusing, or missing? This opens a GitHub issue with your text prefilled.")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
 
             TextEditor(text: $message)
                 .font(.system(size: 12.5))
@@ -173,7 +173,7 @@ struct FeedbackSheet: View {
                     Text("Include diagnostics")
                     Text("App version, macOS version, context count. Never secret values, kubeconfig contents, or cluster names.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
             }
 

@@ -2356,6 +2356,20 @@ final class AppState {
 
     private var toastDismissTask: Task<Void, Never>?
 
+    func dismissToast() {
+        toastDismissTask?.cancel()
+        toastMessage = nil
+    }
+
+    /// Reads a toast out with VoiceOver, which doesn't notice text that
+    /// appears on its own.
+    static func announce(_ message: String) {
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     func showToast(_ message: String, isError: Bool = false) {
         toastMessage = message
         toastIsError = isError
@@ -2365,6 +2379,10 @@ final class AppState {
         // little as a moment on screen. Cancelling the previous timer gives every
         // toast its own full three seconds.
         toastDismissTask?.cancel()
+        Self.announce(isError ? "Error: \(message)" : message)
+        // Errors stay until closed: a failure read in three seconds, or
+        // missed while looking elsewhere, is a failure nobody knows about.
+        guard !isError else { return }
         toastDismissTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }

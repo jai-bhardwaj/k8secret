@@ -54,7 +54,7 @@ struct BulkImportSheet: View {
 
                 Text(mode == .merge ? "Add/overwrite existing keys" : "Replace all keys")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
 
             // Input
@@ -62,12 +62,12 @@ struct BulkImportSheet: View {
                 HStack {
                     Text("PASTE DATA")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                     Spacer()
                     if !input.isEmpty {
                         Text(verbatim: "\(input.components(separatedBy: "\n").count) lines")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                     }
                 }
                 TextEditor(text: $input)
@@ -92,7 +92,7 @@ struct BulkImportSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "PREVIEW (\(parsedPairs.count) keys)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                     ScrollView {
                         LazyVStack(spacing: 2) {
@@ -105,7 +105,7 @@ struct BulkImportSheet: View {
                                         .truncationMode(.tail)
                                         .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
                                     Text("=")
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(Theme.text3)
                                     Text(value.prefix(80) + (value.count > 80 ? "..." : ""))
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.primary)

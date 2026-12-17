@@ -11,7 +11,7 @@ struct DisconnectedView: View {
 
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 34))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
 
             Text("Can't reach the cluster")
                 .font(.system(size: 16, weight: .bold))
@@ -33,7 +33,7 @@ struct DisconnectedView: View {
                 VStack(spacing: 10) {
                     Text("Select a context to connect")
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                     VStack(spacing: 4) {
                         ForEach(state.availableContexts, id: \.self) { ctx in
@@ -43,7 +43,7 @@ struct DisconnectedView: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: "server.rack")
                                         .font(.system(size: 13))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Theme.text2)
                                         .frame(width: 20)
 
                                     Text(ctx)
@@ -55,7 +55,7 @@ struct DisconnectedView: View {
 
                                     Image(systemName: "arrow.right.circle")
                                         .font(.system(size: 14))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(Theme.text3)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
@@ -99,10 +99,10 @@ struct DisconnectedView: View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .frame(width: 20)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
             Text(text)
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
                 .textSelection(.enabled)
         }
     }

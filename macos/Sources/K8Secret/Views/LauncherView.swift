@@ -221,7 +221,7 @@ private struct ContextCardRow: View {
                             .truncationMode(.middle)
                         if isCurrent {
                             Text("current")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Theme.text2)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
