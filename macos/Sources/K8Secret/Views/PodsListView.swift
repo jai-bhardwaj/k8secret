@@ -73,7 +73,9 @@ struct PodsListView: View {
                 // clusters holds nothing, so this was the first screen many
                 // people saw.
                 EmptyPane(icon: "circle.hexagongrid", title: "No Pods",
-                           message: "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
+                           message: state.allNamespaces
+                               ? "Nothing in any namespace. Pick a different resource type in the sidebar."
+                               : "Nothing here in \(state.selectedNamespace?.name ?? "this namespace"). Pick another namespace from the menu above, or a different resource type in the sidebar.")
             } else if state.filteredPods.isEmpty {
                 EmptyPane(icon: "magnifyingglass", title: "No matches",
                            message: "No results for “\(state.podSearch)”. The filter matches anywhere in the name.")

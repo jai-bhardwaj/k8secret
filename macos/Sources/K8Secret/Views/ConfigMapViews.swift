@@ -39,8 +39,8 @@ struct ConfigMapsListView: View {
                     .monospacedDigit()
             }
             .padding(.vertical, 3)
-            .vnextRow(isSelected: state.selectedConfigMap?.id == cm.id)
             .favouriteRow(.configmap, namespace: cm.namespace, name: cm.name)
+            .vnextRow(isSelected: state.selectedConfigMap?.id == cm.id)
             .onTapGesture { state.selectedConfigMap = cm }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(Theme.line)
@@ -65,6 +65,75 @@ struct ConfigMapsListView: View {
         }
         .vnextListPane()
         .motion(Motion.listChange, value: state.configMaps)
+        .sheet(isPresented: $creatingNew) { newConfigMapSheet }
+    }
+
+    // MARK: New configmap
+
+    @State private var creating = false
+
+    /// Kubernetes names are DNS-1123 subdomains: lower-case letters, digits,
+    /// "-" and ".", starting and ending with a letter or digit, at most 253.
+    /// Checked here so a typo is caught before the round trip, not after.
+    static func isValidName(_ name: String) -> Bool {
+        guard !name.isEmpty, name.count <= 253,
+              let first = name.first, let last = name.last,
+              first.isLetter || first.isNumber, last.isLetter || last.isNumber else { return false }
+        return name.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" || $0 == "." }
+    }
+
+    private var trimmedNewName: String { newName.trimmingCharacters(in: .whitespaces) }
+    private var newNameTaken: Bool {
+        state.configMaps.contains { $0.name == trimmedNewName && $0.namespace == state.selectedNamespace?.name }
+    }
+    private var canCreate: Bool {
+        Self.isValidName(trimmedNewName) && !newNameTaken && !creating
+    }
+
+    private var newConfigMapSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("New configmap in \(state.selectedNamespace?.name ?? "—")")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Theme.text)
+            TextField("name", text: $newName)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12.5, design: .monospaced))
+                .onSubmit { create() }
+            Text(newNameTaken ? "A configmap with this name already exists here."
+                 : (trimmedNewName.isEmpty || Self.isValidName(trimmedNewName)
+                    ? "Created empty; add keys from its detail pane."
+                    : "Use lower-case letters, digits, “-” and “.”, starting and ending with a letter or digit."))
+                .font(.system(size: 11))
+                .foregroundStyle(newNameTaken || !(trimmedNewName.isEmpty || Self.isValidName(trimmedNewName))
+                                 ? Theme.bad : Theme.text3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { creatingNew = false }
+                    .buttonStyle(Theme.SoftPill())
+                    .keyboardShortcut(.cancelAction)
+                Button("Create") { create() }
+                    .buttonStyle(Theme.PrimaryPill())
+                    .disabled(!canCreate)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 420)
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
+    }
+
+    private func create() {
+        guard canCreate else { return }
+        let name = trimmedNewName
+        creating = true
+        Task {
+            // The sheet stays open, with the name, if the API refuses it.
+            if await state.createConfigMap(named: name) {
+                newName = ""
+                creatingNew = false
+            }
+            creating = false
+        }
     }
 }
 
@@ -175,10 +244,13 @@ struct ConfigMapDetailView: View {
                     let key = newKey.trimmingCharacters(in: .whitespaces)
                     guard !key.isEmpty else { return }
                     Task {
-                        await state.saveConfigMapKey(namespace: cm.namespace, name: cm.name,
-                                                     key: key, value: newValue)
-                        newKey = ""; newValue = ""
-                        addingKey = false
+                        // Cleared and closed only once the key is saved: a
+                        // refused write used to throw away what was typed.
+                        if await state.saveConfigMapKey(namespace: cm.namespace, name: cm.name,
+                                                        key: key, value: newValue) {
+                            newKey = ""; newValue = ""
+                            addingKey = false
+                        }
                     }
                 }
                 .buttonStyle(Theme.PrimaryPill())
@@ -238,14 +310,20 @@ struct ConfigMapDetailView: View {
                 Button("Save") {
                     let newValue = editValue
                     editingKey = nil
+                    // Declining the confirmation, or a refused write, brings
+                    // the editor back with the value typed — it used to be lost.
+                    let reopen = { editValue = newValue; editingKey = kv }
                     state.confirm(
                         title: "Save \(kv.key)?",
                         message: "Writes the new value to \(cm.name) in \(cm.namespace). Pods read it on their next restart.",
                         confirmLabel: "Save",
-                        destructive: false
+                        destructive: false,
+                        onCancel: reopen
                     ) { [state] in
-                        await state.saveConfigMapKey(
-                            namespace: cm.namespace, name: cm.name, key: kv.key, value: newValue)
+                        if !(await state.saveConfigMapKey(
+                            namespace: cm.namespace, name: cm.name, key: kv.key, value: newValue)) {
+                            reopen()
+                        }
                     }
                 }
                 .buttonStyle(Theme.PrimaryPill())

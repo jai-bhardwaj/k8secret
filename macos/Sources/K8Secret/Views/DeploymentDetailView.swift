@@ -51,7 +51,7 @@ struct DeploymentDetailView: View {
                 rolloutBanner
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
-            } else if dep.status == .updating {
+            } else if dep.status == .updating || dep.status == .failed {
                 passiveRolloutBanner(dep)
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
@@ -112,7 +112,8 @@ struct DeploymentDetailView: View {
     /// A rollout the cluster is doing on its own — same banner, nothing to
     /// dismiss, because the app isn't holding a poll open for it.
     private func passiveRolloutBanner(_ dep: K8sDeployment) -> some View {
-        RolloutBanner(name: dep.name, ready: dep.readyReplicas, total: dep.replicas)
+        RolloutBanner(name: dep.name, ready: dep.readyReplicas, total: dep.replicas,
+                      failure: dep.failureReason)
     }
 
     /// A rollout this window started: the same banner, with a way to stop
@@ -122,7 +123,8 @@ struct DeploymentDetailView: View {
         if let dep = state.selectedDeployment {
             RolloutBanner(name: dep.name,
                           ready: dep.readyReplicas,
-                          total: dep.replicas) {
+                          total: dep.replicas,
+                          failure: dep.failureReason) {
                 state.stopRolloutPolling()
             }
         }
@@ -511,6 +513,7 @@ struct DeploymentDetailView: View {
         switch dep.status {
         case .running: return Theme.ok
         case .updating: return Theme.warn
+        case .failed: return Theme.bad
         case .scaled: return Theme.cpu
         case .degraded: return Theme.bad
         }
@@ -520,6 +523,7 @@ struct DeploymentDetailView: View {
         switch dep.status {
         case .running: return ("Running", Theme.ok)
         case .updating: return ("Updating", Theme.warn)
+        case .failed: return ("Rollout failed", Theme.bad)
         case .scaled: return ("Scaled to 0", Theme.cpu)
         case .degraded: return ("Degraded", Theme.bad)
         }

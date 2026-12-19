@@ -93,6 +93,11 @@ struct K8sDeployment: Identifiable, Hashable {
     var status: DeploymentStatus {
         if availableReplicas == replicas && readyReplicas == replicas && replicas > 0 {
             return .running
+        } else if failureReason != nil {
+            // Checked before "updating": a rollout the controller has given
+            // up on also has fewer ready replicas than wanted, and used to be
+            // shown as one still rolling — "Rolling, 0%" for ever.
+            return .failed
         } else if updatedReplicas < replicas || readyReplicas < replicas {
             return .updating
         } else if replicas == 0 {
@@ -103,6 +108,23 @@ struct K8sDeployment: Identifiable, Hashable {
     }
 
     var age: String { formatAge(createdAt) }
+
+    /// Why the deployment controller says this rollout failed, or nil.
+    ///
+    /// Two conditions mean it: `Progressing=False` with reason
+    /// `ProgressDeadlineExceeded` (the rollout made no progress within
+    /// `progressDeadlineSeconds`), and `ReplicaFailure=True` (the ReplicaSet
+    /// could not create pods — quota, admission, a bad pod spec).
+    var failureReason: String? {
+        if let c = conditions.first(where: { $0.type == "Progressing" }),
+           c.status == "False", c.reason == "ProgressDeadlineExceeded" {
+            return c.message.isEmpty ? "Progress deadline exceeded" : c.message
+        }
+        if let c = conditions.first(where: { $0.type == "ReplicaFailure" }), c.status == "True" {
+            return c.message.isEmpty ? (c.reason.isEmpty ? "Replica failure" : c.reason) : c.message
+        }
+        return nil
+    }
 }
 
 struct DeploymentCondition: Hashable {
@@ -113,7 +135,7 @@ struct DeploymentCondition: Hashable {
     let lastTransition: Date?
 }
 
-enum DeploymentStatus { case running, updating, scaled, degraded }
+enum DeploymentStatus { case running, updating, failed, scaled, degraded }
 
 struct K8sPod: Identifiable, Hashable {
     let id: String

@@ -10,6 +10,7 @@ struct YAMLEditorView: View {
 
     @State private var editedYAML: String = ""
     @State private var hasEdits = false
+    @FocusState private var editorFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,21 +47,20 @@ struct YAMLEditorView: View {
                     StatusPill(text: "Modified", color: accent)
                 }
 
-                Button("Close") { state.showYAMLEditor = false }
+                // Close asks before discarding edits (AppState). Its Escape
+                // shortcut stands down while a confirmation is up, so Escape
+                // answers that dialog rather than re-asking.
+                Button("Close") { state.requestCloseYAMLEditor() }
                     .buttonStyle(Theme.SoftPill())
                     .focusEffectDisabled()
-                    .keyboardShortcut(.cancelAction)
+                    .modifier(CancelShortcutIf(enabled: state.confirmAction == nil))
 
                 if hasEdits {
-                    Button("Apply") {
-                        state.rawYAML = editedYAML
-                        // Close first — the confirmation is presented by
-                        // ContentView and would otherwise sit under this.
-                        state.showYAMLEditor = false
-                        state.requestApplyRawYAML()
-                    }
-                    .buttonStyle(Theme.PrimaryPill())
-                    .disabled(state.saving)
+                    // The editor stays open through the confirmation and the
+                    // write; it closes only once the Apply has landed.
+                    Button("Apply") { state.requestApplyRawYAML(text: editedYAML) }
+                        .buttonStyle(Theme.PrimaryPill())
+                        .disabled(state.saving)
                 }
             }
             .padding(.horizontal, 20)
@@ -84,8 +84,12 @@ struct YAMLEditorView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .background(Theme.inset)
+                    .focused($editorFocused)
                     .onChange(of: editedYAML) { _, newValue in
                         hasEdits = newValue != state.rawYAML
+                        guard !state.loadingYAML, !state.yamlResourcePath.isEmpty else { return }
+                        state.yamlDraft = hasEdits
+                            ? AppState.YAMLDraft(path: state.yamlResourcePath, text: newValue) : nil
                     }
             }
         }
@@ -99,17 +103,40 @@ struct YAMLEditorView: View {
         // copy `rawYAML` once, on appear — which happens before the fetch it
         // was waiting on returns, so the editor opened empty and stayed empty.
         .task {
+            var path: String?
             if let secret = state.selectedSecret {
-                await state.loadRawYAML(
-                    apiPath: AppState.apiPath(for: .secrets,
-                                              namespace: secret.namespace,
-                                              name: secret.name))
+                let apiPath = AppState.apiPath(for: .secrets,
+                                               namespace: secret.namespace,
+                                               name: secret.name)
+                path = apiPath
+                await state.loadRawYAML(apiPath: apiPath)
             }
-            editedYAML = state.rawYAML
+            // Unsaved edits for this resource come back as they were left.
+            // They keep the resourceVersion they were written against, so an
+            // Apply after someone else's change still meets a conflict.
+            if let draft = state.yamlDraft, draft.path == path {
+                editedYAML = draft.text
+            } else {
+                state.yamlDraft = nil
+                editedYAML = state.rawYAML
+            }
+            hasEdits = editedYAML != state.rawYAML
+        }
+        // A confirmation answered with "Cancel" (keep editing, or a declined
+        // Apply) hands the keyboard back to the text.
+        .onChange(of: state.confirmAction == nil) { _, dismissed in
+            if dismissed && state.showYAMLEditor { editorFocused = true }
         }
         .onChange(of: state.rawYAML) { _, loaded in
-            guard !hasEdits else { return }
+            guard !hasEdits else { hasEdits = editedYAML != loaded; return }
             editedYAML = loaded
         }
+    }
+}
+
+private struct CancelShortcutIf: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.keyboardShortcut(.cancelAction) } else { content }
     }
 }

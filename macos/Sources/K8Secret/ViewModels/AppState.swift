@@ -211,10 +211,54 @@ final class AppState {
     var showYAMLEditor = false
     var yamlResourcePath: String = ""
 
+    /// The YAML editor's unsaved text, for the resource at `path`. Held here,
+    /// not in the editor view, so a declined confirmation, a refused Apply or
+    /// the panel being torn down never takes the user's edits with it.
+    struct YAMLDraft: Equatable {
+        let path: String
+        var text: String
+    }
+    var yamlDraft: YAMLDraft?
+
     // Changes
     var modifications: [String: String] = [:]
     var deletions: Set<String> = []
     var additions: [String: String] = [:]
+
+    /// Staged edits set aside when the user moves to another secret, namespace,
+    /// resource type or cluster, keyed by `secretKey`. Navigating used to wipe
+    /// them without a word; now they come back when that secret is opened
+    /// again, still tied to the resourceVersion they were made against so the
+    /// conditional write can still refuse a stale Apply.
+    struct ParkedSecretEdits {
+        var modifications: [String: String]
+        var deletions: Set<String>
+        var additions: [String: String]
+        var resourceVersion: String?
+    }
+    private(set) var parkedSecretEdits: [String: ParkedSecretEdits] = [:]
+    /// The secret the shown values (and so any staged edits) belong to.
+    private var loadedSecretKey: String?
+
+    func secretKey(_ secret: K8sSecret) -> String {
+        "\(context)|\(secret.namespace)|\(secret.name)"
+    }
+
+    func hasParkedEdits(_ secret: K8sSecret) -> Bool {
+        parkedSecretEdits[secretKey(secret)] != nil
+    }
+
+    /// Set staged edits aside instead of dropping them (see `parkedSecretEdits`).
+    private func parkChanges() {
+        defer { clearChanges() }
+        guard hasChanges, let key = loadedSecretKey else { return }
+        parkedSecretEdits[key] = ParkedSecretEdits(
+            modifications: modifications, deletions: deletions,
+            additions: additions, resourceVersion: secretResourceVersion)
+        let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let name = parts.count == 3 ? "\(parts[2]) in \(parts[1])" : "the secret"
+        showToast("\(changeCount) unapplied change\(changeCount == 1 ? "" : "s") to \(name) kept — they'll be back when you open it again.")
+    }
 
     // Liveness
     //
@@ -551,6 +595,10 @@ final class AppState {
         clusterEvents = []
         overviewDeployments = []
         overviewPods = []
+        overviewDeploymentsError = nil
+        overviewPodsError = nil
+        overviewErrorDetail = nil
+        overviewLoaded = false
 
         await connect(toContext: newContext)
     }
@@ -637,7 +685,8 @@ final class AppState {
         selectedConfigMap = nil
         selectedCronJob = nil
         selectedIngress = nil
-        clearChanges()
+        parkChanges()
+        loadedSecretKey = nil
         autoLockTask?.cancel()
         autoLockTask = nil
         isLocked = false
@@ -902,8 +951,11 @@ final class AppState {
     }
 
     /// Create an empty ConfigMap in the scoped namespace (the list's "+ New").
-    func createConfigMap(named name: String) async {
-        guard let ns = selectedNamespace else { return }
+    /// Returns whether it was created, so the sheet can stay open — with what
+    /// was typed — when it was not.
+    @discardableResult
+    func createConfigMap(named name: String) async -> Bool {
+        guard let ns = selectedNamespace else { return false }
         let body: [String: Any] = [
             "apiVersion": "v1", "kind": "ConfigMap",
             "metadata": ["name": name, "namespace": ns.name],
@@ -914,19 +966,29 @@ final class AppState {
                 collectionPath: "/api/v1/namespaces/\(ns.name)/configmaps", jsonData: data)
             showToast("Created configmap \(name)")
             await refreshCurrentResource()
+            if let created = configMaps.first(where: { $0.namespace == ns.name && $0.name == name }) {
+                selectedConfigMap = created
+            }
+            return true
         } catch {
             showToast("Create failed: \(error.localizedDescription)", isError: true)
+            return false
         }
     }
 
-    func saveConfigMapKey(namespace: String, name: String, key: String, value: String) async {
+    /// Returns whether the write landed, so an editor can keep the value the
+    /// user typed when it did not.
+    @discardableResult
+    func saveConfigMapKey(namespace: String, name: String, key: String, value: String) async -> Bool {
         do {
             try await client.patchConfigMapKey(namespace: namespace, name: name, key: key, value: value)
             showToast("\(key) saved")
             await loadConfigMapData()
             await refreshCurrentResource()
+            return true
         } catch {
             showToast("Save failed: \(error.localizedDescription)", isError: true)
+            return false
         }
     }
 
@@ -969,19 +1031,73 @@ final class AppState {
         // Overview spans every namespace regardless of scope: "is anything
         // wrong?" has to mean anywhere, or a red deployment hides behind the
         // namespace filter and the answer lies.
-        async let deps: [K8sDeployment] = (try? listAcrossAll { [client] in
-            try await client.listDeployments(namespace: $0) }) ?? []
-        async let pds: [K8sPod] = (try? listAcrossAll { [client] in
-            try await client.listPods(namespace: $0) }) ?? []
+        //
+        // A failed read is reported as a failure, never as an empty list: an
+        // empty list scores as "100% healthy", so a cluster the app could not
+        // read at all (no RBAC, API down) used to be called all-clear.
+        async let deps = Self.capture { [client] in
+            try await client.listDeployments(namespace: nil) }
+        async let pds = Self.capture { [client] in
+            try await client.listPods(namespace: nil) }
         let (d, p) = await (deps, pds)
         guard selectedDestination == .overview else { return }
-        overviewDeployments = d
-        overviewPods = p
+        var details: [String] = []
+        switch d {
+        case .success(let list): overviewDeployments = list; overviewDeploymentsError = nil
+        case .failure(let error):
+            overviewDeploymentsError = Self.shortReason(error)
+            details.append("Deployments: \(error.localizedDescription)")
+        }
+        switch p {
+        case .success(let list): overviewPods = list; overviewPodsError = nil
+        case .failure(let error):
+            overviewPodsError = Self.shortReason(error)
+            details.append("Pods: \(error.localizedDescription)")
+        }
+        overviewErrorDetail = details.isEmpty ? nil : details.joined(separator: "\n\n")
+        overviewLoaded = true
         lastUpdated = Date()
+    }
+
+    /// A few words for why a read failed, fit for a sentence; the API's full
+    /// answer goes in `overviewErrorDetail`.
+    static func shortReason(_ error: Error) -> String {
+        if case K8sError.requestFailed(let code, _) = error {
+            switch code {
+            case 401: return "not authorised (401)"
+            case 403: return "permission denied (403)"
+            case 404: return "not found on this server (404)"
+            default: return "the API server answered \(code)"
+            }
+        }
+        if case K8sError.networkError = error { return "the API server can't be reached" }
+        let text = error.localizedDescription
+        return text.count > 80 ? String(text.prefix(79)) + "…" : text
+    }
+
+    private static func capture<T: Sendable>(
+        _ fetch: @escaping @Sendable () async throws -> T
+    ) async -> Result<T, Error> {
+        do { return .success(try await fetch()) } catch { return .failure(error) }
     }
 
     var overviewDeployments: [K8sDeployment] = []
     var overviewPods: [K8sPod] = []
+    /// Why the last Overview read of each list failed; nil when it succeeded.
+    /// The arrays above keep their last good value (the ⌘K palette uses them),
+    /// but the Overview must not score health from a list it could not read.
+    var overviewDeploymentsError: String?
+    var overviewPodsError: String?
+    /// The API's own words for the failures above, for a tooltip.
+    var overviewErrorDetail: String?
+    /// False until the first Overview read has answered, so the ring does not
+    /// claim 100% for the empty lists it starts with.
+    var overviewLoaded = false
+
+    /// Health can only be scored when both lists were actually read.
+    var overviewHealthKnown: Bool {
+        overviewLoaded && overviewDeploymentsError == nil && overviewPodsError == nil
+    }
 
     /// Pods per namespace, for the namespace menu. Keyed by namespace, so
     /// unlike the scoped lists it cannot go stale against the current scope —
@@ -1051,8 +1167,13 @@ final class AppState {
 
     func loadNamespacePodCounts() async {
         if let at = namespaceCountsAt, Date().timeIntervalSince(at) < 30 { return }
-        let pods = (try? await listAcrossAll { [client] in
-            try await client.listPods(namespace: $0) }) ?? []
+        // A failed read shows no counts at all, not a "0" beside every
+        // namespace: zero is a claim about the namespace, and it would be false.
+        guard let pods = try? await listAcrossAll({ [client] in
+            try await client.listPods(namespace: $0) }) else {
+            namespacePodCounts = [:]
+            return
+        }
         // Every known namespace gets an entry: an empty namespace reads "0",
         // which is information, rather than a blank, which looks like a gap.
         var counts: [String: Int] = [:]
@@ -1120,8 +1241,14 @@ final class AppState {
     // MARK: - Secret selection
 
     func selectSecret(_ secret: K8sSecret) async {
+        // Selecting the secret whose edits are on screen is not navigating
+        // away from them (the palette and the list can both ask).
+        if hasChanges, loadedSecretKey == secretKey(secret) {
+            selectedSecret = secret
+            return
+        }
         selectedSecret = secret
-        clearChanges()
+        parkChanges()
         kvSearch = ""
         isLocked = false
         await loadSecretData()
@@ -1148,6 +1275,17 @@ final class AppState {
             }
             secretData = result.items
             secretResourceVersion = result.resourceVersion
+            let key = secretKey(secret)
+            loadedSecretKey = key
+            if !hasChanges, let parked = parkedSecretEdits.removeValue(forKey: key) {
+                modifications = parked.modifications
+                deletions = parked.deletions
+                additions = parked.additions
+                // The version the edits were made against, not the one just
+                // read: if the secret changed meanwhile, Apply must conflict.
+                secretResourceVersion = parked.resourceVersion
+                showToast("Restored \(changeCount) unapplied change\(changeCount == 1 ? "" : "s") to \(secret.name) in \(ns).")
+            }
         } catch {
             showToast("Failed to load secret data: \(error.localizedDescription)", isError: true)
         }
@@ -1225,7 +1363,15 @@ final class AppState {
         loadingYAML = true
         do {
             let data = try await client.getRawResource(path: apiPath)
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            // `managedFields` is dropped, as kubectl and the YAML tab drop it:
+            // it is server bookkeeping the user never edits, the API server
+            // keeps it on a PUT that omits it, and its empty `{}` entries were
+            // the reason every Apply of a real resource was refused.
+            if var metadata = json["metadata"] as? [String: Any] {
+                metadata.removeValue(forKey: "managedFields")
+                json["metadata"] = metadata
+            }
             // Apply PUTs `rawYAML` back to `yamlResourcePath`. If a slower load
             // lands after a newer one, those two describe different objects — so
             // the editor would be showing one resource while aimed at another.
@@ -1240,10 +1386,43 @@ final class AppState {
         loadingYAML = false
     }
 
+    /// Close the YAML editor — the Close button, Escape, or a click outside.
+    /// Unsaved edits are only ever thrown away by answering "Discard".
+    func requestCloseYAMLEditor() {
+        guard let draft = yamlDraft, draft.path == yamlResourcePath, draft.text != rawYAML else {
+            yamlDraft = nil
+            showYAMLEditor = false
+            return
+        }
+        confirm(
+            title: "Discard your YAML changes?",
+            message: "Your edits haven't been applied. Cancel to keep editing.",
+            confirmLabel: "Discard",
+            destructive: true
+        ) { [weak self] in
+            self?.yamlDraft = nil
+            self?.showYAMLEditor = false
+        }
+    }
+
     /// Entry point for the YAML editor's Apply button. A raw `PUT` replaces the
     /// whole object, so this always confirms.
-    func requestApplyRawYAML() {
+    ///
+    /// The editor stays open, holding the text, until the write has landed:
+    /// declining the confirmation or a refused Apply leaves the user exactly
+    /// where they were, edits intact, instead of on a closed panel that
+    /// reopens with the live object.
+    func requestApplyRawYAML(text: String) {
         guard !yamlResourcePath.isEmpty else { return }
+        yamlDraft = YAMLDraft(path: yamlResourcePath, text: text)
+
+        // Problems the parser can name are reported before asking, not after.
+        let problems = YAMLParser.validate(text)
+        guard problems.isEmpty else {
+            showToast(problems.joined(separator: " "), isError: true)
+            return
+        }
+
         confirm(
             title: "Replace this resource?",
             message: "The edited YAML will replace the live object in full. Fields you removed will be removed from the cluster."
@@ -1251,31 +1430,41 @@ final class AppState {
             confirmLabel: "Apply",
             destructive: true
         ) { [weak self] in
-            await self?.applyRawYAML()
+            guard let self else { return }
+            let path = self.yamlResourcePath
+            if await self.applyRawYAML(text) {
+                // Applied: the draft is spent. Reload so a reopened editor
+                // starts from the new resourceVersion, not the one just used.
+                self.yamlDraft = nil
+                self.showYAMLEditor = false
+                await self.loadRawYAML(apiPath: path)
+            }
         }
     }
 
-    func applyRawYAML() async {
-        guard !yamlResourcePath.isEmpty else { return }
+    /// PUT `text` to `yamlResourcePath`. Returns whether it landed.
+    @discardableResult
+    func applyRawYAML(_ text: String) async -> Bool {
+        guard !yamlResourcePath.isEmpty else { return false }
 
         // The parser handles a subset of YAML. Anything outside it would be applied
         // to a live resource in a shape the user didn't write, so refuse instead.
-        let problems = YAMLParser.validate(rawYAML)
+        let problems = YAMLParser.validate(text)
         guard problems.isEmpty else {
             showToast(problems.joined(separator: " "), isError: true)
-            return
+            return false
         }
 
-        let parsed = YAMLParser.parse(rawYAML)
+        let parsed = YAMLParser.parse(text)
         guard let root = parsed.mapValue, !root.isEmpty else {
             showToast("Couldn't parse this as a Kubernetes resource.", isError: true)
-            return
+            return false
         }
         // A PUT that drops apiVersion/kind replaces the resource with something the
         // API server may accept but the user didn't intend.
         guard root["apiVersion"] != nil, root["kind"] != nil else {
             showToast("Resource is missing apiVersion or kind — refusing to apply.", isError: true)
-            return
+            return false
         }
 
         saving = true
@@ -1285,8 +1474,16 @@ final class AppState {
             let jsonData = try JSONSerialization.data(withJSONObject: parsed.jsonObject)
             try await client.applyRawResource(path: yamlResourcePath, jsonData: jsonData)
             showToast("YAML applied successfully")
+            return true
         } catch {
-            showToast("Failed to apply YAML: \(error.localizedDescription)", isError: true)
+            if case K8sError.requestFailed(409, _) = error {
+                showToast("It changed in the cluster since you opened it, so nothing was applied. Your edits are still in the editor.",
+                          isError: true)
+            } else {
+                showToast("Failed to apply YAML — your edits are still in the editor. \(error.localizedDescription)",
+                          isError: true)
+            }
+            return false
         }
     }
 
@@ -1723,6 +1920,15 @@ final class AppState {
                     self.showToast("\(depName): rollout complete — all \(updated.replicas) replicas ready")
                     // Keep the banner visible briefly so user sees "complete"
                     try? await Task.sleep(for: .seconds(3))
+                    break
+                }
+
+                // The controller gave up (progress deadline, replica failure):
+                // say so and stop, rather than "still in progress" until the
+                // three minutes run out.
+                if let reason = updated.failureReason, sawProgressing || tick >= 3 {
+                    self.rolloutProgress = "Rollout failed"
+                    self.showToast("\(depName): rollout failed — \(reason)", isError: true)
                     break
                 }
 
