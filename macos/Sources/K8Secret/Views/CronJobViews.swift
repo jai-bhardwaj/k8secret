@@ -152,10 +152,10 @@ struct CronJobDetailView: View {
             DetailBreadcrumb(type: "cronjobs", namespace: cj.namespace)
                 .padding(.bottom, 2)
             HStack(spacing: 10) {
-                Text(verbatim: ResourceNameText.wrappable(cj.name))
+                Text(verbatim: cj.name)
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                    .resourceName(cj.name)
+                    .fullName()
                 if cj.suspended { StatusPill(text: "Suspended", color: Theme.warn) }
             }
         }
@@ -172,7 +172,7 @@ struct CronJobDetailView: View {
         }
         .buttonStyle(Theme.PrimaryPill())
         .disabled(cj.suspended)
-        .help(cj.suspended ? "Resume the schedule before running" : "Start a job outside the schedule")
+        .tip(cj.suspended ? "Resume the schedule before running" : "Start a job outside the schedule")
     }
 
     private func statGrid(_ cj: K8sCronJob) -> some View {

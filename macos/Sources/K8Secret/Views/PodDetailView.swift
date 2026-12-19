@@ -156,7 +156,7 @@ struct PodDetailView: View {
             Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh (⌘R)")
+        .tip("Refresh (⌘R)")
         Button("Delete") {
             state.confirm(
                 title: "Delete \(pod.name)?",
@@ -165,7 +165,7 @@ struct PodDetailView: View {
             ) { await state.deletePod(pod) }
         }
             .buttonStyle(Theme.DangerPill())
-            .help("Delete pod")
+            .tip("Delete pod")
     }
 
     /// Opens `kubectl exec -it` in Terminal (#9). With several containers the
@@ -195,7 +195,7 @@ struct PodDetailView: View {
         }
         .buttonStyle(Theme.SoftPill())
         .disabled(!running)
-        .help(running ? "Open a shell in this pod, in Terminal" : "Only a running pod has a shell to open")
+        .tip(running ? "Open a shell in this pod, in Terminal" : "Only a running pod has a shell to open")
         .accessibilityLabel("Open a shell in \(pod.name)")
     }
 
@@ -460,7 +460,7 @@ struct PodDetailView: View {
         }
         .buttonStyle(IconButtonStyle())
         .disabled(state.podLogs.isEmpty)
-        .help("Copy all logs")
+        .tip("Copy all logs")
     }
 
     /// The prototype's `.logstream`: fills the pane, 11.5pt mono at a 1.75

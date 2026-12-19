@@ -120,7 +120,7 @@ struct ServiceRow: View {
             }
             .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
+            .tip(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
 
             Text(service.clusterIP == "None" ? "—" : service.clusterIP)
                 .font(.system(size: 11, design: .monospaced))

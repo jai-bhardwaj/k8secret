@@ -753,7 +753,7 @@ struct PortForwardChip: View {
             }
             .buttonStyle(.plain)
             .onHover { stopHovering = $0 }
-            .help("Stop forwarding \(forward.displayName)")
+            .tip("Stop forwarding \(forward.displayName)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

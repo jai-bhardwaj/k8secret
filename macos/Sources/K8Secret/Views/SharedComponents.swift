@@ -234,7 +234,7 @@ private struct ScopeSubtitleButton<Label: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Change namespace")
+        .tip("Change namespace")
     }
 }
 
@@ -383,7 +383,7 @@ struct FavouriteRow: ViewModifier {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
+            .tip(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
             .accessibilityLabel(starred ? "Remove \(name) from favourites" : "Add \(name) to favourites")
         } else {
             Color.clear.frame(width: 14, height: 20)
@@ -573,7 +573,7 @@ struct RolloutBanner: View {
             .foregroundStyle(Theme.text)
             .lineLimit(failure == nil ? 1 : 2)
             .truncationMode(.middle)
-            .help(failure ?? "")
+            .tip(failure ?? "")
 
             Spacer(minLength: 8)
 
@@ -597,7 +597,7 @@ struct RolloutBanner: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Stop watching this rollout")
+                .tip("Stop watching this rollout")
             }
         }
         .padding(.horizontal, 14)
@@ -698,12 +698,19 @@ struct KVDetailRow: View {
 // MARK: - Resource names
 
 enum ResourceNameText {
-    /// The name with a zero-width break after each "-", for display only.
-    /// Line breaking won't split "-" before a digit ("cd-4mm8b"), so pod
-    /// names broke mid-token ("95fb996c / d-4mm8b"); this lets them wrap at
-    /// their hyphens. Hover text and anything copied use the real name.
+    /// The name with a zero-width break after each separator ("-", "_",
+    /// ".", "/"), for display only. Line breaking won't split "-" before a
+    /// digit ("cd-4mm8b"), so pod names broke mid-token, and keys such as
+    /// STRIPE_LIVE_WEBHOOK_… had nowhere to break at all. Hover text and
+    /// anything copied use the real name.
     static func wrappable(_ name: String) -> String {
-        name.replacingOccurrences(of: "-", with: "-\u{200B}")
+        var out = ""
+        out.reserveCapacity(name.count + 8)
+        for ch in name {
+            out.append(ch)
+            if ch == "-" || ch == "_" || ch == "." || ch == "/" { out.append("\u{200B}") }
+        }
+        return out
     }
 }
 
@@ -717,7 +724,7 @@ extension View {
             .lineLimit(lines)
             .truncationMode(.middle)
             .fixedSize(horizontal: false, vertical: true)
-            .help(name)
+            .tip(name)
     }
 
     /// A selected resource's name in its detail header: always in full,

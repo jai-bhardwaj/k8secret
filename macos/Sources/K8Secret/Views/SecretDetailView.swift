@@ -65,11 +65,13 @@ struct SecretDetailView: View {
             ) { value in
                 state.stageEdit(key: kv.key, value: value)
             }
+                .tooltipHost()
         }
         .sheet(isPresented: $state.isAddingKey) {
             AddKeySheet { key, value in
                 state.stageAdd(key: key, value: value)
             }
+                .tooltipHost()
         }
     }
 
@@ -177,9 +179,11 @@ struct SecretDetailView: View {
                 pairs: exportPairs,
                 stagedNote: stagedNote
             )
+                .tooltipHost()
         }
         .sheet(isPresented: $state.showBulkImport) {
             BulkImportSheet()
+                .tooltipHost()
         }
     }
 
@@ -219,18 +223,18 @@ struct SecretDetailView: View {
         }
         .buttonStyle(Theme.SoftPill())
         .keyboardShortcut("n", modifiers: [.command, .option])
-        .help("Add a key (⌥⌘N)")
+        .tip("Add a key (⌥⌘N)")
         Button { state.showBulkImport = true } label: {
             Label("Import", systemImage: "square.and.arrow.down")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Paste keys from a .env or JSON file to stage them")
+        .tip("Paste keys from a .env or JSON file to stage them")
         Button { state.secretExportOpen = true } label: {
             Label("Export .env", systemImage: "square.and.arrow.up")
         }
         .buttonStyle(Theme.SoftPill())
         .disabled(state.secretData.isEmpty && state.additions.isEmpty)
-        .help("Export every key as a .env file")
+        .tip("Export every key as a .env file")
     }
 
     private var metaLine: String {
@@ -369,12 +373,12 @@ struct KVRow: View {
             HStack(spacing: 8) {
                 statusIcon
 
-                Text(kv.key)
+                // Keys follow the name rule: two lines, then a middle cut,
+                // the full key in the tooltip.
+                Text(verbatim: ResourceNameText.wrappable(kv.key))
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(keyColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
+                    .resourceName(kv.key)
             }
             .frame(width: 190, alignment: .leading)
 
@@ -387,7 +391,7 @@ struct KVRow: View {
                     Image(systemName: isRevealed ? "eye.slash" : "eye")
                 }
                 .buttonStyle(IconButtonStyle())
-                .help(isRevealed ? "Hide value" : "Reveal value (hides again after 30 s)")
+                .tip(isRevealed ? "Hide value" : "Reveal value (hides again after 30 s)")
                 .accessibilityLabel(isRevealed ? "Hide value for \(kv.key)" : "Reveal value for \(kv.key)")
 
                 Button {
@@ -399,7 +403,7 @@ struct KVRow: View {
                         .foregroundStyle(showCopied ? Theme.ok : Theme.text3)
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Copy value (hidden from clipboard history, cleared after \(Int(SecretPasteboard.clearAfter))s)")
+                .tip("Copy value (hidden from clipboard history, cleared after \(Int(SecretPasteboard.clearAfter))s)")
                 .accessibilityLabel("Copy value for \(kv.key)")
                 .disabled(kv.status == .deleted)
 
@@ -423,8 +427,9 @@ struct KVRow: View {
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(kv.status == .deleted ? Theme.text3 : Theme.text2)
                         .strikethrough(kv.status == .deleted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        // Revealed only: two lines, the whole value on hover
+                        // and in the editor.
+                        .resourceName(kv.value)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -505,7 +510,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Undo delete")
+                .tip("Undo delete")
                 .accessibilityLabel("Undo delete")
             } else {
                 Button {
@@ -515,7 +520,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Edit value")
+                .tip("Edit value")
                 .accessibilityLabel("Edit value")
 
                 Button {
@@ -526,7 +531,7 @@ struct KVRow: View {
                         .foregroundStyle(Theme.bad)
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Delete key")
+                .tip("Delete key")
                 .accessibilityLabel("Delete key")
             }
 
@@ -538,7 +543,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Undo change")
+                .tip("Undo change")
                 .accessibilityLabel("Undo change")
             }
         }

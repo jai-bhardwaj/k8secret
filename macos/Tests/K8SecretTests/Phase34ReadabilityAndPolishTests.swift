@@ -137,3 +137,24 @@ final class InteractionAuditTests: XCTestCase {
         XCTAssertEqual(shown.components(separatedBy: "-\u{200B}").count, 3)
     }
 }
+
+// MARK: - Long keys and the app tooltip
+
+@MainActor
+final class LongNameAndTooltipTests: XCTestCase {
+    func testKeysBreakAtUnderscoresDotsAndSlashes() {
+        let shown = ResourceNameText.wrappable("STRIPE_LIVE.v2/eu")
+        XCTAssertEqual(shown, "STRIPE_\u{200B}LIVE.\u{200B}v2/\u{200B}eu")
+        XCTAssertEqual(shown.replacingOccurrences(of: "\u{200B}", with: ""), "STRIPE_LIVE.v2/eu")
+    }
+
+    func testAnyClickHidesTheTooltipAndCancelsPendingOnes() {
+        let center = TooltipCenter()
+        let id = UUID()
+        center.show(.init(id: id, text: "Open Deployments", frame: .zero))
+        let before = center.inputGeneration
+        center.hideAll()
+        XCTAssertNil(center.current)
+        XCTAssertNotEqual(center.inputGeneration, before, "a waiting tip checks this and stays hidden")
+    }
+}

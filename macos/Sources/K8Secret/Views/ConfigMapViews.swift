@@ -18,7 +18,7 @@ struct ConfigMapsListView: View {
             if !state.allNamespaces, state.selectedNamespace != nil {
                 Button("+ New") { creatingNew = true }
                     .buttonStyle(Theme.SoftPill())
-                    .help("Create an empty configmap in this namespace")
+                    .tip("Create an empty configmap in this namespace")
             }
         }
         FilterField(prompt: "Filter configmaps…", text: $state.configMapSearch)
@@ -72,7 +72,7 @@ struct ConfigMapsListView: View {
         }
         .vnextListPane()
         .motion(Motion.listChange, value: state.configMaps)
-        .sheet(isPresented: $creatingNew) { newConfigMapSheet }
+        .sheet(isPresented: $creatingNew) { newConfigMapSheet.tooltipHost() }
     }
 
     // MARK: New configmap
@@ -188,9 +188,11 @@ struct ConfigMapDetailView: View {
             .navigationTitle(cm.name)
             .sheet(item: $editingKey) { kv in
                 editSheet(cm, kv)
+                    .tooltipHost()
             }
             .sheet(isPresented: $addingKey) {
                 addKeySheet(cm)
+                    .tooltipHost()
             }
             .sheet(isPresented: $showExport) {
                 EnvExportSheet(
@@ -198,6 +200,7 @@ struct ConfigMapDetailView: View {
                     pairs: state.configMapData.map { ($0.key, $0.value) },
                     stagedNote: nil
                 )
+                    .tooltipHost()
             }
         } else {
             ContentUnavailableView {
@@ -213,9 +216,9 @@ struct ConfigMapDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 DetailBreadcrumb(type: "configmaps", namespace: cm.namespace)
                     .padding(.bottom, 2)
-                Text(verbatim: ResourceNameText.wrappable(cm.name))
+                Text(verbatim: cm.name)
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .resourceName(cm.name)
+                    .fullName()
                 Text("\(state.configMapData.count) key\(state.configMapData.count == 1 ? "" : "s") · ConfigMap · created \(cm.age) ago")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
@@ -225,10 +228,10 @@ struct ConfigMapDetailView: View {
             Button { addingKey = true } label: { Label("Add Key", systemImage: "plus") }
                 .buttonStyle(Theme.SoftPill())
                 .keyboardShortcut("n", modifiers: [.command, .option])
-                .help("Add a key (⌥⌘N)")
+                .tip("Add a key (⌥⌘N)")
             Button { showExport = true } label: { Label("Export .env", systemImage: "square.and.arrow.up") }
                 .buttonStyle(Theme.SoftPill())
-                .help("Export every key as a .env file")
+                .tip("Export every key as a .env file")
                 .disabled(state.configMapData.isEmpty)
         }
         .padding(.horizontal, 20)
@@ -289,15 +292,14 @@ struct ConfigMapDetailView: View {
 
     private func row(_ cm: K8sConfigMap, _ kv: K8sKeyValue) -> some View {
         HStack(spacing: 10) {
-            Text(kv.key)
+            Text(verbatim: ResourceNameText.wrappable(kv.key))
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .resourceName(kv.key)
                 .frame(minWidth: 120, maxWidth: 220, alignment: .leading)
-                .lineLimit(1)
             Text(kv.value)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.text2)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .resourceName(kv.value)
                 .textSelection(.enabled)
             Spacer(minLength: 4)
             Button {
@@ -305,18 +307,18 @@ struct ConfigMapDetailView: View {
                 state.showToast("\(kv.key) copied")
             } label: { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless)
-                .help("Copy value of \(kv.key)")
+                .tip("Copy value of \(kv.key)")
             Button {
                 editValue = kv.value
                 editingKey = kv
             } label: { Image(systemName: "pencil") }
                 .buttonStyle(.borderless)
-                .help("Edit \(kv.key)")
+                .tip("Edit \(kv.key)")
             Button {
                 deleteKey(cm, kv)
             } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
-                .help("Delete \(kv.key)")
+                .tip("Delete \(kv.key)")
         }
         .padding(.vertical, 3)
     }

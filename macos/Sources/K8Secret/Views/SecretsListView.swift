@@ -117,7 +117,7 @@ struct SecretRow: View {
             }
             .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
+            .tip(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
 
             Text(secret.keyCount > 0 ? "\(secret.keyCount)" : "—")
                 .font(.system(size: 12))

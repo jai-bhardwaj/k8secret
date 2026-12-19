@@ -140,7 +140,7 @@ struct OverviewView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.text2)
                 .lineLimit(2)
-                .help(state.overviewErrorDetail ?? "")
+                .tip(state.overviewErrorDetail ?? "")
         }
     }
 
@@ -275,7 +275,7 @@ struct OverviewView: View {
                     .font(.system(size: 12, weight: .semibold))
             }
             .buttonStyle(Theme.SoftPill())
-            .help("Refresh now (⌘R). The Overview also refreshes every 10 seconds.")
+            .tip("Refresh now (⌘R). The Overview also refreshes every 10 seconds.")
             .accessibilityLabel("Refresh")
         }
     }
@@ -285,7 +285,7 @@ struct OverviewView: View {
                           @ViewBuilder card: () -> some View) -> some View {
         Button(action: action) { card().contentShape(Rectangle()) }
             .buttonStyle(.plain)
-            .help(help)
+            .tip(help)
     }
 
     @ViewBuilder
@@ -322,7 +322,7 @@ struct OverviewView: View {
 
             Button("Live Tail") { openLogs(for: item) }
                 .buttonStyle(Theme.SoftPill())
-                .help("Open live logs for \(item.name)")
+                .tip("Open live logs for \(item.name)")
             if item.type == .deployments,
                let dep = deps.first(where: { $0.name == item.name && $0.namespace == item.namespace }) {
                 Button("Restart") {
@@ -334,7 +334,7 @@ struct OverviewView: View {
                     ) { await state.restartDeployment(dep) }
                 }
                 .buttonStyle(Theme.SoftPill())
-                .help("Rolling restart: replaces every pod, one batch at a time")
+                .tip("Rolling restart: replaces every pod, one batch at a time")
             }
         }
         .padding(.horizontal, 12)

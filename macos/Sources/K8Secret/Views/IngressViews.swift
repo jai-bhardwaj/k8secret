@@ -87,10 +87,10 @@ struct IngressDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     DetailBreadcrumb(type: "ingresses", namespace: ing.namespace)
                     HStack(spacing: 10) {
-                        Text(verbatim: ResourceNameText.wrappable(ing.name))
+                        Text(verbatim: ing.name)
                             .font(.system(size: 17, weight: .bold, design: .monospaced))
                             .kerning(-0.25)
-                            .resourceName(ing.name)
+                            .fullName()
                         StatusPill(text: ing.tls ? "TLS terminated" : "no TLS",
                                    color: ing.tls ? Theme.ok : Theme.warn)
                         Spacer()
@@ -182,7 +182,7 @@ struct IngressDetailView: View {
                             .truncationMode(.middle)
                     }
                     .buttonStyle(Theme.ChipButton())
-                    .help("Open service \(rule.serviceName)")
+                    .tip("Open service \(rule.serviceName)")
                 }
                 .padding(.vertical, 7)
             }

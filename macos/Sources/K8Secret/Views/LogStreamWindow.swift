@@ -122,7 +122,7 @@ struct LogStreamWindow: View {
                     .foregroundStyle(state.wrapLines ? Theme.text : Theme.text3)
             }
             .buttonStyle(.plain)
-            .help(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
+            .tip(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
             .accessibilityLabel(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
 
             // Jump to bottom
@@ -137,7 +137,7 @@ struct LogStreamWindow: View {
                         .foregroundStyle(accent)
                 }
                 .buttonStyle(.plain)
-                .help("Jump to bottom and follow new lines")
+                .tip("Jump to bottom and follow new lines")
                 .accessibilityLabel("Jump to bottom and follow new lines")
             }
 
@@ -156,7 +156,7 @@ struct LogStreamWindow: View {
                     .font(.system(size: 12))
             }
             .buttonStyle(.plain)
-            .help("Copy all visible logs")
+            .tip("Copy all visible logs")
             .accessibilityLabel("Copy all visible logs")
 
             // Clear
@@ -167,7 +167,7 @@ struct LogStreamWindow: View {
                     .font(.system(size: 12))
             }
             .buttonStyle(.plain)
-            .help("Clear logs")
+            .tip("Clear logs")
             .accessibilityLabel("Clear logs")
 
             // Stream toggle
@@ -183,7 +183,7 @@ struct LogStreamWindow: View {
                     .foregroundStyle(state.isStreaming ? Theme.warn : Theme.ok)
             }
             .buttonStyle(.plain)
-            .help(state.isStreaming ? "Pause stream" : "Resume stream")
+            .tip(state.isStreaming ? "Pause stream" : "Resume stream")
             .accessibilityLabel(state.isStreaming ? "Pause stream" : "Resume stream")
         }
         .padding(.horizontal, 12)
@@ -284,7 +284,7 @@ struct LogStreamWindow: View {
                 Text("· \(state.droppedLines) earlier lines dropped")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.text3)
-                    .help("The log buffer holds the most recent lines only. Older output is no longer in memory.")
+                    .tip("The log buffer holds the most recent lines only. Older output is no longer in memory.")
                     .accessibilityLabel("\(state.droppedLines) earlier lines dropped from the buffer")
             }
 

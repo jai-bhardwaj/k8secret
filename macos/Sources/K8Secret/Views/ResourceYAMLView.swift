@@ -39,7 +39,7 @@ struct ResourceYAMLView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .buttonStyle(Theme.SoftPill())
-                    .help("Edit this resource's YAML")
+                    .tip("Edit this resource's YAML")
                 }
                 Button {
                     SecretPasteboard.copyPlain(yaml)

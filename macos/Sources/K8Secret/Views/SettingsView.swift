@@ -45,7 +45,7 @@ struct SettingsView: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .help(tint.label)
+                        .tip(tint.label)
                         .accessibilityLabel("\(tint.label)\(state.clusterTint == tint ? ", selected" : "")")
                     }
                 }
@@ -128,7 +128,7 @@ struct SettingsView: View {
         .frame(maxWidth: 460)
         .fixedSize(horizontal: false, vertical: true)
         .popGlass(radius: 22)
-        .sheet(isPresented: $showFeedback) { FeedbackSheet() }
+        .sheet(isPresented: $showFeedback) { FeedbackSheet().tooltipHost() }
     }
 
     /// Applied at launch too, from K8SecretApp.

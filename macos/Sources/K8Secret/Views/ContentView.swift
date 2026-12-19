@@ -290,6 +290,7 @@ struct ContentView: View {
         )) {
             UpdateSheetView(checker: UpdateChecker.shared)
                 .environment(state)
+                .tooltipHost()
         }
         .background(WindowReader { window in
             hostWindow = window
@@ -690,7 +691,7 @@ struct ContentView: View {
             // ⌘\ lives in View › Show/Hide Sidebar: a shortcut on this button
             // stopped working once a narrow window moved it into the toolbar's
             // overflow menu.
-            .help("\(state.sidebarCollapsed ? "Show" : "Hide") sidebar (⌘\\)")
+            .tip("\(state.sidebarCollapsed ? "Show" : "Hide") sidebar (⌘\\)")
             .modifier(LaunchHidden(shown: appVisible))
         }
         // No context pill here: the cluster switcher lives in the status bar
@@ -739,7 +740,7 @@ struct ContentView: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("Jump to any resource or action (⌘K)")
+            .tip("Jump to any resource or action (⌘K)")
             .modifier(LaunchHidden(shown: appVisible))
             .tourSpot(.search)
 
@@ -753,7 +754,7 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Settings (⌘,)")
+            .tip("Settings (⌘,)")
             .modifier(LaunchHidden(shown: appVisible))
         }
     }
@@ -886,7 +887,7 @@ struct ClusterScopeButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Switch cluster (⌃⌘K)")
+        .tip("Switch cluster (⌃⌘K)")
         .accessibilityLabel("Cluster: \(state.context)\(state.looksLikeProduction ? ", production" : "")")
         .accessibilityHint("Opens the cluster switcher")
     }
@@ -927,7 +928,7 @@ struct NamespaceScopeButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Choose a namespace, or show all of them")
+        .tip("Choose a namespace, or show all of them")
         .accessibilityLabel("Namespace: \(state.namespaceScopeName)")
         .accessibilityHint("Opens the namespace picker")
     }
@@ -1140,7 +1141,7 @@ struct NamespaceMenuPanel: View {
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .foregroundStyle(Theme.text3)
-                            .help("Pods running here")
+                            .tip("Pods running here")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1658,7 +1659,7 @@ struct ToastView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.text(scheme).opacity(0.75))
                 .padding(.trailing, 8)
-                .help("Close")
+                .tip("Close")
                 .accessibilityLabel("Close error")
             }
         }

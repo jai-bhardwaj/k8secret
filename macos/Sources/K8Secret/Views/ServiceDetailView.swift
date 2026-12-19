@@ -135,7 +135,7 @@ struct ServiceDetailView: View {
             Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh (⌘R)")
+        .tip("Refresh (⌘R)")
 
         if let firstPort = svc.ports.first {
             portForwardButton(svc, port: firstPort)
@@ -196,7 +196,7 @@ struct ServiceDetailView: View {
                             .foregroundStyle(Theme.text2)
                     }
                     .buttonStyle(.plain)
-                    .help("Stop forwarding")
+                    .tip("Stop forwarding")
                     .accessibilityLabel("Stop port forward")
                 }
             } else if existing?.status == .starting {
@@ -214,7 +214,7 @@ struct ServiceDetailView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.warn)
                 }
-                .help(existing?.error ?? "The tunnel dropped and is being re-established.")
+                .tip(existing?.error ?? "The tunnel dropped and is being re-established.")
                 .accessibilityLabel("Port forward reconnecting")
             } else if let failed = existing, failed.status == .failed {
                 HStack(spacing: 8) {
@@ -318,7 +318,7 @@ struct ServiceDetailView: View {
                     Image(systemName: "doc.on.doc")
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Copy")
+                .tip("Copy")
                 .accessibilityLabel("Copy \(value)")
             }
         }
@@ -426,7 +426,7 @@ struct ServiceDetailView: View {
                 }
                 .buttonStyle(Theme.ChipButton())
                 .tint(Theme.ok)
-                .help("Open http://localhost:\(existing?.localPort ?? 0)")
+                .tip("Open http://localhost:\(existing?.localPort ?? 0)")
                 .accessibilityLabel("Open forwarded port \(existing?.localPort ?? 0) in browser")
 
             case .starting:
@@ -445,7 +445,7 @@ struct ServiceDetailView: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(Theme.warn)
                 }
-                .help(existing?.error ?? "The tunnel dropped and is being re-established.")
+                .tip(existing?.error ?? "The tunnel dropped and is being re-established.")
                 .accessibilityLabel("Port forward reconnecting")
 
             case .failed:
@@ -465,7 +465,7 @@ struct ServiceDetailView: View {
                 }
                 .buttonStyle(Theme.ChipButton())
                 .tint(Theme.bad)
-                .help(existing?.error ?? "Port forward failed. Click to try again.")
+                .tip(existing?.error ?? "Port forward failed. Click to try again.")
                 .accessibilityLabel("Port forward failed, retry")
 
             case .none:
@@ -481,7 +481,7 @@ struct ServiceDetailView: View {
                 }
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("Forward port \(port.port)")
-                .help("Forward port \(port.port) to a local port and open it")
+                .tip("Forward port \(port.port) to a local port and open it")
                 .accessibilityLabel("Port forward port \(port.port)")
             }
         }
@@ -556,7 +556,7 @@ struct ServiceDetailView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Open pod \(pod.name)")
+                        .tip("Open pod \(pod.name)")
                     }
                 }
             }
@@ -617,7 +617,7 @@ struct PortForwardPathField: View {
                     if wasFocused && !isFocused { commit() }
                 }
                 .accessibilityLabel("Path to open for this port forward")
-                .help("Opened after the port, e.g. /admin/queues. Remembered for this service.")
+                .tip("Opened after the port, e.g. /admin/queues. Remembered for this service.")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)

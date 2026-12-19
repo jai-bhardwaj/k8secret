@@ -166,7 +166,7 @@ struct DeploymentDetailView: View {
             Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh (⌘R)")
+        .tip("Refresh (⌘R)")
         Button("Restart") {
             state.confirm(
                 title: "Restart \(dep.name)?",
@@ -176,12 +176,12 @@ struct DeploymentDetailView: View {
             ) { await state.restartDeployment(dep) }
         }
             .buttonStyle(Theme.SoftPill())
-            .help("Rolling restart: replaces every pod, one batch at a time")
+            .tip("Rolling restart: replaces every pod, one batch at a time")
         if dep.replicas > 0 {
             Button("Stop") { state.requestScale(dep, to: 0) }
                 .buttonStyle(Theme.DangerPill())
                 .disabled(state.scaling)
-                .help("Scale to 0 — stops every pod for this deployment")
+                .tip("Scale to 0 — stops every pod for this deployment")
         }
         liveTailButton(dep)
     }
@@ -209,7 +209,7 @@ struct DeploymentDetailView: View {
             Label("Live Tail", systemImage: "play.circle")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Stream logs from every pod of \(dep.name) in a new window")
+        .tip("Stream logs from every pod of \(dep.name) in a new window")
     }
 
     private func statusBadge(_ dep: K8sDeployment) -> some View {
@@ -274,7 +274,7 @@ struct DeploymentDetailView: View {
                                 replicaFieldFocused = false
                             }
                             .accessibilityLabel("Replica count")
-                            .help("Type a replica count, then Apply. Esc to revert.")
+                            .tip("Type a replica count, then Apply. Esc to revert.")
                         if state.scaling {
                             ProgressView().controlSize(.small)
                         }
@@ -428,7 +428,7 @@ struct DeploymentDetailView: View {
                         ForEach(dep.conditions, id: \.self) { cond in
                             StatusPill(text: cond.type,
                                        color: cond.status == "True" ? Theme.ok : Theme.bad)
-                                .help(cond.reason.isEmpty ? cond.type : cond.reason)
+                                .tip(cond.reason.isEmpty ? cond.type : cond.reason)
                         }
                     }
                 }

@@ -121,6 +121,7 @@ struct K8SecretApp: App {
         Window("Open a Cluster", id: "launcher") {
             LauncherView()
                 .respectsReduceMotion()
+            .tooltipHost()
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -142,6 +143,7 @@ struct K8SecretApp: App {
             if let logID {
                 LogStreamWindow(logID: logID)
                     .respectsReduceMotion()
+            .tooltipHost()
             } else {
                 Text("No log stream specified")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -208,6 +210,7 @@ struct ClusterWindow: View {
         ContentView()
             .environment(state)
             .respectsReduceMotion()
+            .tooltipHost()
             // The menu bar's Go and Cluster commands act on the key window's
             // cluster, so each window publishes its own state.
             .focusedSceneValue(\.clusterState, state)
