@@ -28,7 +28,7 @@ final class TooltipCenter {
     func show(_ tip: Tip) { current = tip }
 
     func hide(_ id: UUID) {
-        if current?.id == id { current = nil }
+        if current?.id == id { current = nil; lastHidden = .now }
     }
 
     /// Bumped by every click, key or scroll, so a tip still waiting to show
@@ -37,7 +37,19 @@ final class TooltipCenter {
 
     func hideAll() {
         inputGeneration &+= 1
-        if current != nil { current = nil }
+        if current != nil { current = nil; lastHidden = .now }
+    }
+
+    /// When the last tip went away. Moving from one control to the next
+    /// within the warm-up window shows the next tip at once, the way Linear,
+    /// Figma and Radix tooltips do; only the first one waits.
+    private var lastHidden: ContinuousClock.Instant?
+    static let warmWindow: Duration = .milliseconds(600)
+
+    var isWarm: Bool {
+        if current != nil { return true }
+        guard let lastHidden else { return false }
+        return ContinuousClock.now - lastHidden < Self.warmWindow
     }
 
     /// Any click, key or scroll in the app hides the tip. Watched, not
@@ -96,7 +108,7 @@ private struct TipModifier: ViewModifier {
 
     /// Long enough not to flash while the pointer crosses the window, short
     /// enough to feel like an answer (the system's is about a second).
-    static let delay: Duration = .milliseconds(450)
+    static let delay: Duration = .milliseconds(500)
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -116,8 +128,9 @@ private struct TipModifier: ViewModifier {
                     pending?.cancel()
                     guard inside else { center.hide(id); return }
                     let generation = center.inputGeneration
+                    let wait: Duration = center.isWarm ? .milliseconds(40) : Self.delay
                     pending = Task { @MainActor in
-                        try? await Task.sleep(for: Self.delay)
+                        try? await Task.sleep(for: wait)
                         guard !Task.isCancelled, center.inputGeneration == generation else { return }
                         center.show(.init(id: id, text: text, frame: frame))
                     }
@@ -153,6 +166,11 @@ private struct TooltipLayer: View {
                 let x = min(max(control.midX, half.width + Self.margin),
                             geo.size.width - half.width - Self.margin)
                 TipCard(text: tip.text)
+                    // Fades in with a 3 pt glide away from the control
+                    // (Radix/Linear), so it reads as coming from it.
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: fitsBelow ? -3 : 3)),
+                        removal: .opacity))
                     .background {
                         GeometryReader { card in
                             Color.clear
@@ -163,65 +181,104 @@ private struct TooltipLayer: View {
                     .position(x: x, y: max(y, half.height + Self.margin))
                     // Hidden until measured, so it never flashes in the corner.
                     .opacity(size == .zero ? 0 : 1)
-                    .transition(.opacity)
                     .id(tip.id)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .motion(Motion.stateChange, value: center.current)
+        .motion(.easeOut(duration: 0.12 * Motion.scale), value: center.current)
     }
 }
 
-/// The tooltip's look: the flyout glass over a solid base, so text under it
-/// never reads through, with the app's type. Short tips hug their text; long
-/// ones wrap at 340 pt, and the card grows to fit every line.
+/// The tooltip's look, after Linear, Figma, Raycast and Vercel: a small,
+/// near-black chip in both appearances, 11.5 pt text, a hairline border, a
+/// tight shadow, and any keyboard shortcut set apart as key caps instead of
+/// "(⌘R)" in the sentence.
 struct TipCard: View {
     let text: String
-    @Environment(\.colorScheme) private var scheme
     @State private var natural: CGFloat?
 
-    private static let maxWidth: CGFloat = 340
-    private static let font = Font.system(size: 12)
+    private static let maxWidth: CGFloat = 280
+    private static let font = Font.system(size: 11.5, weight: .medium)
 
-    /// Breaks only at separators ("-", "_", ".", "/") or spaces, never mid-word:
-    /// a long key used to wrap as "EU_WES / T_1".
-    private var shown: String { ResourceNameText.wrappable(text) }
+    /// "Refresh (⌘R)" → ("Refresh", "⌘R").
+    static func split(_ text: String) -> (label: String, shortcut: String?) {
+        guard let open = text.range(of: " ("),
+              let close = text.range(of: ")", range: open.upperBound..<text.endIndex) else {
+            return (text, nil)
+        }
+        let inner = String(text[open.upperBound..<close.lowerBound])
+        guard let first = inner.first, "⌘⌃⌥⇧".contains(first) else { return (text, nil) }
+        let label = String(text[..<open.lowerBound]) + String(text[close.upperBound...])
+        return (label, inner)
+    }
 
     var body: some View {
-        Text(verbatim: shown)
-            .font(Self.font)
-            .foregroundStyle(Theme.text)
-            .multilineTextAlignment(.leading)
-            // Laid out at a definite width, so the height is that of the
-            // wrapped text (sizing to the unwrapped line drew a one-line
-            // card under four lines of text).
-            .frame(width: natural.map { min($0, Self.maxWidth) }, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                // The text on one line, unseen, to learn its natural width.
-                Text(verbatim: shown)
-                    .font(Self.font)
-                    .fixedSize()
-                    .hidden()
-                    .background {
-                        GeometryReader { geo in
-                            Color.clear
-                                .onAppear { natural = ceil(geo.size.width) }
-                                .onChange(of: geo.size.width) { _, w in natural = ceil(w) }
+        let parts = Self.split(text)
+        let shown = ResourceNameText.wrappable(parts.label)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: shown)
+                .font(Self.font)
+                .foregroundStyle(Color.white.opacity(0.92))
+                .multilineTextAlignment(.leading)
+                // Laid out at a definite width, so the card's height is that
+                // of the wrapped text.
+                .frame(width: natural.map { min($0, Self.maxWidth) }, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    Text(verbatim: shown)
+                        .font(Self.font)
+                        .fixedSize()
+                        .hidden()
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { natural = ceil(geo.size.width) }
+                                    .onChange(of: geo.size.width) { _, w in natural = ceil(w) }
+                            }
                         }
-                    }
+                }
+            if let shortcut = parts.shortcut {
+                KeyCaps(shortcut: shortcut)
             }
-            .opacity(natural == nil ? 0 : 1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(scheme == .dark ? Color(hex: 0x16223D).opacity(0.94) : Color.white.opacity(0.94))
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(scheme == .dark ? 0.16 : 0.5), lineWidth: 1)
-            }
-            .floatGlass(radius: 8)
-            .fixedSize()
+        }
+        .opacity(natural == nil ? 0 : 1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(hex: 0x16161A).opacity(0.97))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
+        .environment(\.colorScheme, .dark)
+        .fixedSize()
     }
 }
+
+/// A shortcut as key caps: "⌃⌘K" → [⌃][⌘][K].
+private struct KeyCaps: View {
+    let shortcut: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(shortcut.filter { !$0.isWhitespace }.enumerated()), id: \.offset) { _, key in
+                Text(String(key))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .frame(minWidth: 15, minHeight: 15)
+                    .padding(.horizontal, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                    )
+            }
+        }
+        .fixedSize()
+    }
+}
+
+

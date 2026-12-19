@@ -158,3 +158,22 @@ final class LongNameAndTooltipTests: XCTestCase {
         XCTAssertNotEqual(center.inputGeneration, before, "a waiting tip checks this and stays hidden")
     }
 }
+
+// MARK: - Tooltip shortcuts render as key caps
+
+final class TooltipShortcutTests: XCTestCase {
+    func testShortcutIsPulledOutOfTheSentence() {
+        XCTAssertEqual(TipCard.split("Refresh (⌘R)").label, "Refresh")
+        XCTAssertEqual(TipCard.split("Refresh (⌘R)").shortcut, "⌘R")
+        XCTAssertEqual(TipCard.split("Switch cluster (⌃⌘K)").shortcut, "⌃⌘K")
+        let mid = TipCard.split("Refresh now (⌘R). The Overview also refreshes every 10 seconds.")
+        XCTAssertEqual(mid.label, "Refresh now. The Overview also refreshes every 10 seconds.")
+        XCTAssertEqual(mid.shortcut, "⌘R")
+    }
+
+    func testOrdinaryParenthesesAreLeftAlone() {
+        let plain = TipCard.split("Reveal value (hides again after 30 s)")
+        XCTAssertNil(plain.shortcut)
+        XCTAssertEqual(plain.label, "Reveal value (hides again after 30 s)")
+    }
+}
