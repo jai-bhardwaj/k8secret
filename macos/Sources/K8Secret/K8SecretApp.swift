@@ -167,6 +167,7 @@ enum MultiWindowProbe {
 /// conformer it is bound to a live scene.
 struct WindowCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.clusterState) private var front
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -178,8 +179,14 @@ struct WindowCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: .command)
 
+            // The front window's cluster, not whichever cluster any window
+            // switched to last (the old behaviour, via the global last context).
             Button("New Window with Current Context") {
-                openWindow(id: "cluster")
+                if let context = front?.context, !context.isEmpty {
+                    openWindow(id: "cluster-ctx", value: ClusterRef.next(context))
+                } else {
+                    openWindow(id: "cluster")
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }

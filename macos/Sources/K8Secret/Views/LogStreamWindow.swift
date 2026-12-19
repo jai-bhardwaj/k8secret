@@ -81,6 +81,16 @@ struct LogStreamWindow: View {
                 ))
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
+                .focused($searchFocused)
+                // Esc clears; ⌘F jumps here — same as the lists' filters.
+                .onExitCommand { state.search = "" }
+                .background {
+                    Button("Search") { searchFocused = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
 
                 if !state.search.isEmpty {
                     Button {
@@ -113,6 +123,7 @@ struct LogStreamWindow: View {
             }
             .buttonStyle(.plain)
             .help(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
+            .accessibilityLabel(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
 
             // Jump to bottom
             // Shown once you scroll up, which pauses following; it scrolls
@@ -138,8 +149,7 @@ struct LogStreamWindow: View {
                     let ts = line.timestamp.map { "\($0) " } ?? ""
                     return "\(ts)\(line.text)"
                 }.joined(separator: "\n")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                SecretPasteboard.copyPlain(text)
                 copyToast = "Copied \(state.filteredLines.count) lines"
             } label: {
                 Image(systemName: "doc.on.doc")
@@ -174,6 +184,7 @@ struct LogStreamWindow: View {
             }
             .buttonStyle(.plain)
             .help(state.isStreaming ? "Pause stream" : "Resume stream")
+            .accessibilityLabel(state.isStreaming ? "Pause stream" : "Resume stream")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -223,6 +234,7 @@ struct LogStreamWindow: View {
     // MARK: - Log content
 
     @State private var copyToast: String?
+    @FocusState private var searchFocused: Bool
 
     /// True while the view sticks to the newest line. Scrolling up turns it
     /// off; scrolling back to the end or Jump to bottom turns it on again.

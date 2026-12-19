@@ -27,22 +27,23 @@ struct ConfigMapsListView: View {
                 // Namespace under the name, as in Secrets and Services; side
                 // by side they cut each other to "extensi…tication kube-sys…".
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(cm.name)
+                    Text(verbatim: ResourceNameText.wrappable(cm.name))
                         .font(.system(size: 12.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(cm.name)
+                        .resourceName(cm.name)
                     if state.allNamespaces { NamespaceBadge(name: cm.namespace).fixedSize() }
                 }
+                .layoutPriority(1)  // the name claims the row width first
                 Spacer(minLength: 4)
                 Text("\(cm.dataCount)")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text2)
                     .monospacedDigit()
+                    .fixedSize()
                 Text(cm.age)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             .padding(.vertical, 3)
             .favouriteRow(.configmap, namespace: cm.namespace, name: cm.name)
@@ -120,6 +121,7 @@ struct ConfigMapsListView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Create") { create() }
                     .buttonStyle(Theme.PrimaryPill())
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!canCreate)
             }
         }
@@ -211,25 +213,31 @@ struct ConfigMapDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 DetailBreadcrumb(type: "configmaps", namespace: cm.namespace)
                     .padding(.bottom, 2)
-                Text(cm.name)
+                Text(verbatim: ResourceNameText.wrappable(cm.name))
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .help(cm.name)
-                    .truncationMode(.middle)
-                Text("\(state.configMapData.count) keys · ConfigMap · created \(cm.age) ago")
+                    .resourceName(cm.name)
+                Text("\(state.configMapData.count) key\(state.configMapData.count == 1 ? "" : "s") · ConfigMap · created \(cm.age) ago")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
             }
             Spacer()
-            Button("Add key") { addingKey = true }
+            // Same labels, icons and shortcut as the secret pane's actions.
+            Button { addingKey = true } label: { Label("Add Key", systemImage: "plus") }
                 .buttonStyle(Theme.SoftPill())
-                .help("Stage a new key in this configmap")
-            Button("Export .env") { showExport = true }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .help("Add a key (⌥⌘N)")
+            Button { showExport = true } label: { Label("Export .env", systemImage: "square.and.arrow.up") }
                 .buttonStyle(Theme.SoftPill())
+                .help("Export every key as a .env file")
                 .disabled(state.configMapData.isEmpty)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var keyExists: Bool {
+        let key = newKey.trimmingCharacters(in: .whitespaces)
+        return !key.isEmpty && state.configMapData.contains { $0.key == key }
     }
 
     private func addKeySheet(_ cm: K8sConfigMap) -> some View {
@@ -243,10 +251,19 @@ struct ConfigMapDetailView: View {
             TextField("value", text: $newValue)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12.5, design: .monospaced))
+            // Add writes straight to the cluster, so a key that already
+            // exists would be overwritten without a word. Say so and stop;
+            // the pencil on that row is the way to change it.
+            if keyExists {
+                Text("\(newKey.trimmingCharacters(in: .whitespaces)) already exists. Edit it from its row instead.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.bad)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { addingKey = false }
                     .buttonStyle(Theme.SoftPill())
+                    .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     let key = newKey.trimmingCharacters(in: .whitespaces)
                     guard !key.isEmpty else { return }
@@ -261,7 +278,8 @@ struct ConfigMapDetailView: View {
                     }
                 }
                 .buttonStyle(Theme.PrimaryPill())
-                .disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                .keyboardShortcut(.defaultAction)
+                .disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty || keyExists)
             }
         }
         .padding(20)
@@ -283,8 +301,7 @@ struct ConfigMapDetailView: View {
                 .textSelection(.enabled)
             Spacer(minLength: 4)
             Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(kv.value, forType: .string)
+                SecretPasteboard.copyPlain(kv.value)
                 state.showToast("\(kv.key) copied")
             } label: { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless)
@@ -314,6 +331,8 @@ struct ConfigMapDetailView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { editingKey = nil }
+                    .buttonStyle(Theme.SoftPill())
+                    .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     let newValue = editValue
                     editingKey = nil
@@ -334,11 +353,13 @@ struct ConfigMapDetailView: View {
                     }
                 }
                 .buttonStyle(Theme.PrimaryPill())
+                .keyboardShortcut(.defaultAction)
                 .disabled(editValue == kv.value)
             }
         }
         .padding(20)
         .frame(minWidth: 420)
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
     }
 
     private func deleteKey(_ cm: K8sConfigMap, _ kv: K8sKeyValue) {

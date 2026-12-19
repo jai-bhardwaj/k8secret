@@ -103,3 +103,37 @@ final class SetIfChangedTests: XCTestCase {
         XCTAssertEqual(s.sidebarCounts[.pods], 4)
     }
 }
+
+// MARK: - Interaction audit fixes
+
+@MainActor
+final class InteractionAuditTests: XCTestCase {
+    private func dep(_ replicas: Int) -> K8sDeployment {
+        K8sDeployment(id: "ns/api", name: "api", namespace: "ns", replicas: replicas,
+                      readyReplicas: replicas, availableReplicas: replicas, updatedReplicas: replicas,
+                      images: [], strategy: "RollingUpdate", createdAt: Date(),
+                      labels: [:], conditions: [])
+    }
+
+    func testDiscardingStagedChangesAsksFirst() {
+        let s = AppState()
+        s.additions = ["NEW": "1"]
+        s.requestDiscardChanges()
+        XCTAssertNotNil(s.confirmAction)
+        XCTAssertEqual(s.additions["NEW"], "1", "nothing is dropped until the user confirms")
+    }
+
+    func testReselectingTheCurrentScreenKeepsFilters() async {
+        let s = AppState()
+        s.selectedDestination = .resource(.pods)
+        s.podSearch = "api"
+        await s.selectDestination(.resource(.pods))
+        XCTAssertEqual(s.podSearch, "api")
+    }
+
+    func testDisplayNamesBreakAtHyphensButKeepTheirText() {
+        let shown = ResourceNameText.wrappable("broken-95fb996cd-4mm8b")
+        XCTAssertEqual(shown.replacingOccurrences(of: "\u{200B}", with: ""), "broken-95fb996cd-4mm8b")
+        XCTAssertEqual(shown.components(separatedBy: "-\u{200B}").count, 3)
+    }
+}

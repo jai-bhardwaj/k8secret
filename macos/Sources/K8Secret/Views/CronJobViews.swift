@@ -51,18 +51,17 @@ struct CronJobRow: View {
                 Circle()
                     .fill(cronJob.suspended ? Theme.warn : (cronJob.lastRunSucceeded ? Theme.ok : Theme.bad))
                     .frame(width: 8, height: 8)
-                Text(cronJob.name)
+                Text(verbatim: ResourceNameText.wrappable(cronJob.name))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(cronJob.name)
+                    .resourceName(cronJob.name)
                     .layoutPriority(1)
                 Spacer(minLength: 4)
-                statusPill
+                statusPill.fixedSize()
                 Text(cronJob.age)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             HStack(spacing: 6) {
                 // Namespace leads the second line, as in every other list.
@@ -153,11 +152,10 @@ struct CronJobDetailView: View {
             DetailBreadcrumb(type: "cronjobs", namespace: cj.namespace)
                 .padding(.bottom, 2)
             HStack(spacing: 10) {
-                Text(cj.name)
+                Text(verbatim: ResourceNameText.wrappable(cj.name))
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .resourceName(cj.name)
                 if cj.suspended { StatusPill(text: "Suspended", color: Theme.warn) }
             }
         }

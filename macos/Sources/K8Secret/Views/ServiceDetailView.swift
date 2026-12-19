@@ -100,8 +100,7 @@ struct ServiceDetailView: View {
             Text(svc.name)
                 .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .fullName()
 
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
@@ -133,10 +132,10 @@ struct ServiceDetailView: View {
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh")
+        .help("Refresh (⌘R)")
 
         if let firstPort = svc.ports.first {
             portForwardButton(svc, port: firstPort)
@@ -197,6 +196,8 @@ struct ServiceDetailView: View {
                             .foregroundStyle(Theme.text2)
                     }
                     .buttonStyle(.plain)
+                    .help("Stop forwarding")
+                    .accessibilityLabel("Stop port forward")
                 }
             } else if existing?.status == .starting {
                 HStack(spacing: 6) {
@@ -311,15 +312,14 @@ struct ServiceDetailView: View {
 
             if copyable && value != "None" {
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(value, forType: .string)
+                    SecretPasteboard.copyPlain(value)
                     state.showToast("Copied")
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(IconButtonStyle())
+                .help("Copy")
+                .accessibilityLabel("Copy \(value)")
             }
         }
         .padding(8)
@@ -424,8 +424,7 @@ struct ServiceDetailView: View {
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(Theme.ChipButton())
                 .tint(Theme.ok)
                 .help("Open http://localhost:\(existing?.localPort ?? 0)")
                 .accessibilityLabel("Open forwarded port \(existing?.localPort ?? 0) in browser")
@@ -464,8 +463,7 @@ struct ServiceDetailView: View {
                         Text("retry").font(.system(size: 10.5, design: .monospaced))
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(Theme.ChipButton())
                 .tint(Theme.bad)
                 .help(existing?.error ?? "Port forward failed. Click to try again.")
                 .accessibilityLabel("Port forward failed, retry")
@@ -480,10 +478,9 @@ struct ServiceDetailView: View {
                     )
                 } label: {
                     Image(systemName: "bolt.horizontal")
-                        .font(.system(size: 10))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Forward port \(port.port)")
                 .help("Forward port \(port.port) to a local port and open it")
                 .accessibilityLabel("Port forward port \(port.port)")
             }
@@ -541,15 +538,13 @@ struct ServiceDetailView: View {
                                 Circle()
                                     .fill(pod.phase == "Running" ? Theme.ok : Theme.bad)
                                     .frame(width: 7, height: 7)
-                                Text(pod.name)
+                                Text(verbatim: ResourceNameText.wrappable(pod.name))
                                     .font(.system(size: 11, design: .monospaced))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    .resourceName(pod.name)
                                 Spacer()
                                 Text(pod.podIP.isEmpty ? "—" : pod.podIP)
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(Theme.text3)
-                                    .lineLimit(1)
                                     .truncationMode(.middle)
                                 Text(pod.ready)
                                     .font(.system(size: 10.5, design: .monospaced))
@@ -584,14 +579,6 @@ struct ServiceDetailView: View {
         }
     }
 
-    private func typeIcon(_ svc: K8sService) -> String {
-        switch svc.type.lowercased() {
-        case "loadbalancer": return "globe"
-        case "nodeport": return "arrow.up.forward.app"
-        case "clusterip": return "network"
-        default: return "network"
-        }
-    }
 }
 
 /// The landing path for a forwarded port, e.g. `/admin/queues`.

@@ -42,8 +42,7 @@ struct ResourceYAMLView: View {
                     .help("Edit this resource's YAML")
                 }
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(yaml, forType: .string)
+                    SecretPasteboard.copyPlain(yaml)
                     withAnimation(Motion.stateChange) { copied = true }
                     Task {
                         try? await Task.sleep(for: .seconds(1.6))

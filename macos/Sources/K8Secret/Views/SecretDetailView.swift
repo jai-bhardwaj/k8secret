@@ -105,8 +105,7 @@ struct SecretDetailView: View {
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .fullName()
                 // The prototype's meta line: keys · type · age · rv.
                 Text(metaLine)
                     .font(.system(size: 11.5))
@@ -192,6 +191,7 @@ struct SecretDetailView: View {
         TextField("Search keys & values...", text: $state.kvSearch)
             .textFieldStyle(.plain)
             .font(.system(size: 12.5, design: .monospaced))
+            .onExitCommand { state.kvSearch = "" }   // Esc clears, as in list filters
         if !state.kvSearch.isEmpty {
             Button {
                 state.kvSearch = ""
@@ -224,7 +224,7 @@ struct SecretDetailView: View {
             Label("Import", systemImage: "square.and.arrow.down")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Bulk-import keys from a .env file")
+        .help("Paste keys from a .env or JSON file to stage them")
         Button { state.secretExportOpen = true } label: {
             Label("Export .env", systemImage: "square.and.arrow.up")
         }
@@ -302,11 +302,10 @@ struct SecretDetailView: View {
 
     @ViewBuilder
     private var changeActions: some View {
-        Button("Discard") {
-            state.discardChanges()
+        Button("Discard…") {
+            state.requestDiscardChanges()
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(Theme.SoftPill())
 
         Button {
             state.requestSaveChanges()
@@ -323,7 +322,7 @@ struct SecretDetailView: View {
         .buttonStyle(Theme.PrimaryPill())
         .controlSize(.small)
         .disabled(state.saving)
-        .animation(.easeOut(duration: 0.15), value: state.saving)
+        .motion(Motion.stateChange, value: state.saving)
     }
 
     private func badge(_ text: String, color: Color) -> some View {
@@ -411,7 +410,7 @@ struct KVRow: View {
         .padding(.vertical, 9)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .onHover { isHovered = $0 }
-        .animation(.easeInOut(duration: 0.15), value: isHovered)
+        .motion(Motion.stateChange, value: isHovered)
     }
 
     /// Masked until explicitly revealed, so screen shares, screenshots and
@@ -549,6 +548,7 @@ struct KVRow: View {
 // MARK: - Edit Sheet
 
 struct EditSheet: View {
+    @Environment(AppState.self) private var state
     let key: String
     let initialValue: String
     let isNew: Bool
@@ -609,6 +609,7 @@ struct EditSheet: View {
                 Button("Cancel") {
                     if value != initialValue { confirmingDiscard = true } else { dismiss() }
                 }
+                    .buttonStyle(Theme.SoftPill())
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     onSave(value)
@@ -621,6 +622,9 @@ struct EditSheet: View {
         }
         .padding(24)
         .frame(width: 580)
+        // Sheets wear the window's canvas like every other panel, not the
+        // system's grey.
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
         .onAppear {
             value = initialValue
             isFocused = true
@@ -710,6 +714,7 @@ struct AddKeySheet: View {
                 Button("Cancel") {
                     if !key.isEmpty || !value.isEmpty { confirmingDiscard = true } else { dismiss() }
                 }
+                    .buttonStyle(Theme.SoftPill())
                     .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     onAdd(trimmedKey, value)
@@ -722,6 +727,9 @@ struct AddKeySheet: View {
         }
         .padding(24)
         .frame(width: 580)
+        // Sheets wear the window's canvas like every other panel, not the
+        // system's grey.
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
         .onAppear { keyFieldFocused = true }
         .alert("Discard this new key?", isPresented: $confirmingDiscard) {
             Button("Keep Editing", role: .cancel) {}

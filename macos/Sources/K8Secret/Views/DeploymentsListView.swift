@@ -9,7 +9,7 @@ struct DeploymentsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its deployments.")
                 }
@@ -107,11 +107,9 @@ struct DeploymentRow: View {
         // strategy string moved to the detail pane where it belongs.
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(deployment.name)
+                Text(verbatim: ResourceNameText.wrappable(deployment.name))
                     .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(deployment.name)
+                    .resourceName(deployment.name)
                     .layoutPriority(1)
                 Spacer(minLength: 4)
                 statusPill.fixedSize()
@@ -162,7 +160,7 @@ struct DeploymentRow: View {
                 .offset(y: 4)
                 // The prototype's `transition: width .5s ease` — a poll's step
                 // becomes a move, not a jump.
-                .animation(.easeInOut(duration: 0.5), value: deployment.readyReplicas)
+                .motion(Motion.progress, value: deployment.readyReplicas)
             }
         }
     }
@@ -178,12 +176,4 @@ struct DeploymentRow: View {
         }
     }
 
-    private func shortenImage(_ image: String) -> String {
-        // Show only repo/name:tag, strip registry
-        let parts = image.components(separatedBy: "/")
-        if parts.count > 2 {
-            return parts.suffix(2).joined(separator: "/")
-        }
-        return image
-    }
 }

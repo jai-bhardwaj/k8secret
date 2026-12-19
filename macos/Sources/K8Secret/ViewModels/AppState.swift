@@ -246,8 +246,6 @@ final class AppState {
     // Edit state
     var editingKey: K8sKeyValue?
     var isAddingKey = false
-    var newKeyName = ""
-    var newKeyValue = ""
     var editValue = ""
     var showBulkImport = false
     var showYAMLEditor = false
@@ -784,6 +782,9 @@ final class AppState {
     }
 
     func selectDestination(_ destination: AppDestination) async {
+        // ⌘3 (or a click) on the screen you're already on used to clear the
+        // selection and every filter. Like Finder's sidebar, it does nothing.
+        if case .resource = destination, destination == selectedDestination { return }
         stopDestinationPolling()
         switch destination {
         case .resource(let t):
@@ -1407,9 +1408,6 @@ final class AppState {
         }
     }
 
-    func exportAsEnv() -> String {
-        secretData.map { "\($0.key)=\(Self.envQuoted($0.value))" }.joined(separator: "\n")
-    }
 
     /// Quote a value so the export round-trips. Multi-line values (certificates,
     /// private keys, JSON blobs) are extremely common in secrets, and emitting them
@@ -1432,13 +1430,6 @@ final class AppState {
         return "\"\(escaped)\""
     }
 
-    func exportAsJSON() -> String {
-        var dict: [String: String] = [:]
-        for kv in secretData { dict[kv.key] = kv.value }
-        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
-              let str = String(data: data, encoding: .utf8) else { return "{}" }
-        return str
-    }
 
     // MARK: - YAML Editor
 
@@ -2239,8 +2230,6 @@ final class AppState {
         }
         additions[key] = value
         isAddingKey = false
-        newKeyName = ""
-        newKeyValue = ""
     }
 
     /// Entry point for the Apply button — writing to a live secret always confirms,
@@ -2312,6 +2301,20 @@ final class AppState {
     func discardChanges() {
         clearChanges()
         showToast("Changes discarded")
+    }
+
+    /// Discard asks first: it throws away every staged edit at once and has
+    /// no undo, unlike staging a single delete.
+    func requestDiscardChanges() {
+        let count = modifications.count + additions.count + deletions.count
+        confirm(
+            title: "Discard \(count) unapplied change\(count == 1 ? "" : "s")?",
+            message: "Your edits to \(selectedSecret?.name ?? "this secret") haven't been applied. Discarding them can't be undone.",
+            confirmLabel: "Discard",
+            destructive: true
+        ) { [weak self] in
+            self?.discardChanges()
+        }
     }
 
     private func clearChanges() {

@@ -114,6 +114,14 @@ struct SettingsView: View {
                 Button("Done") { state.settingsOpen = false }
                     .buttonStyle(Theme.PrimaryPill())
                     .keyboardShortcut(.defaultAction)
+                    // Esc closes Settings too, like every other panel.
+                    .background {
+                        Button("") { state.settingsOpen = false }
+                            .keyboardShortcut(.cancelAction)
+                            .opacity(0)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
             }
         }
         .padding(26)

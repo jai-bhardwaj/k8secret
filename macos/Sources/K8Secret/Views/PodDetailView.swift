@@ -120,8 +120,7 @@ struct PodDetailView: View {
             Text(pod.name)
                 .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                 .kerning(-0.2)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .fullName()
 
             HStack(spacing: 12) {
                 phaseBadge(pod)
@@ -154,10 +153,10 @@ struct PodDetailView: View {
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh")
+        .help("Refresh (⌘R)")
         Button("Delete") {
             state.confirm(
                 title: "Delete \(pod.name)?",
@@ -424,6 +423,7 @@ struct PodDetailView: View {
             TextField("Filter…", text: $logFilter)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
+                .onExitCommand { logFilter = "" }   // Esc clears, as in list filters
                 .frame(width: 130)
         }
         .padding(.horizontal, 8)
@@ -453,8 +453,7 @@ struct PodDetailView: View {
         .buttonStyle(Theme.SoftPill())
 
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(state.podLogs, forType: .string)
+            SecretPasteboard.copyPlain(state.podLogs)
             state.showToast("Logs copied")
         } label: {
             Image(systemName: "doc.on.doc")

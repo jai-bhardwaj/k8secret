@@ -9,7 +9,7 @@ struct PodsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its pods.")
                 }
@@ -119,11 +119,9 @@ struct PodRow: View {
                 phaseIcon
                     .frame(width: 18)
 
-                Text(pod.name)
+                Text(verbatim: ResourceNameText.wrappable(pod.name))
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(pod.name)
+                    .resourceName(pod.name)
                     .layoutPriority(1)
 
                 Spacer(minLength: 4)

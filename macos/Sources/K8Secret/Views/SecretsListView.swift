@@ -9,9 +9,9 @@ struct SecretsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
-                    Text("Choose a namespace from the sidebar to view its secrets.")
+                    Text("Choose a namespace from the Namespace pill in the toolbar to see its secrets.")
                 }
             } else if state.loadingSecrets && state.secrets.isEmpty {
                 // Only take over the view when there is nothing to show yet.
@@ -106,16 +106,16 @@ struct SecretRow: View {
             // as in the other lists. Side by side in this narrow column the
             // two squeezed each other to "k…ns kube…".
             VStack(alignment: .leading, spacing: 3) {
-                Text(secret.name)
+                Text(verbatim: ResourceNameText.wrappable(secret.name))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .resourceName(secret.name)
                 if showNamespace {
                     NamespaceBadge(name: secret.namespace)
                         .fixedSize()
                 }
             }
+            .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
 

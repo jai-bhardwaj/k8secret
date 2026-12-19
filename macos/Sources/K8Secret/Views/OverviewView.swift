@@ -183,13 +183,16 @@ struct OverviewView: View {
                     }
                 }
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                // One grid: equal columns, equal heights (StatCard.height).
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 10, alignment: .top)],
+                          alignment: .leading, spacing: 10) {
                     // A list that could not be read shows "—", not "0 / 0".
                     statLink(help: "Open Deployments") {
                         Task { await state.selectDestination(.resource(.deployments)) }
                     } card: {
-                        StatCard(label: "Deployments ready",
-                                 value: depsReadable ? "\(depsReady) / \(deps.count)" : "—",
+                        StatCard(label: "Deployments",
+                                 value: depsReadable ? "\(depsReady)" : "—",
+                                 suffix: depsReadable ? " / \(deps.count) ready" : nil,
                                  valueColor: depsReadable && depsReady < deps.count ? Theme.warn : nil)
                     }
                     statLink(help: podsRunning < pods.count ? "Show the unhealthy pods" : "Open Pods") {
@@ -199,8 +202,9 @@ struct OverviewView: View {
                             state.podsUnhealthyOnly = onlyUnhealthy
                         }
                     } card: {
-                        StatCard(label: "Pods healthy",
-                                 value: podsReadable ? "\(podsRunning) / \(pods.count)" : "—",
+                        StatCard(label: "Pods",
+                                 value: podsReadable ? "\(podsRunning)" : "—",
+                                 suffix: podsReadable ? " / \(pods.count) healthy" : nil,
                                  valueColor: podsReadable && podsRunning < pods.count ? Theme.warn : nil)
                     }
                     statLink(help: "Choose a namespace") {
@@ -212,11 +216,11 @@ struct OverviewView: View {
                     StatCard(label: "Port forwards",
                              value: "\(PortForwardManager.shared.forwards.filter { $0.context == state.context }.count)")
                     if state.clusterCPUPercent > 0 {
-                        StatCard(label: "Cluster CPU", value: "\(state.clusterCPUPercent)%",
+                        StatCard(label: "CPU", value: "\(state.clusterCPUPercent)%",
                                  valueColor: Theme.pressure(state.clusterCPUPercent))
                     }
                     if state.clusterMemPercent > 0 {
-                        StatCard(label: "Cluster memory", value: "\(state.clusterMemPercent)%",
+                        StatCard(label: "Memory", value: "\(state.clusterMemPercent)%",
                                  valueColor: Theme.pressure(state.clusterMemPercent))
                     }
                 }
@@ -304,10 +308,9 @@ struct OverviewView: View {
             } label: {
                 HStack(spacing: 9) {
                     Circle().fill(Theme.bad).frame(width: 8, height: 8)
-                    Text(item.name)
+                    Text(verbatim: ResourceNameText.wrappable(item.name))
                         .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .resourceName(item.name)
                     StatusPill(text: item.why, color: Theme.bad)
                     Spacer(minLength: 8)
                     NamespaceBadge(name: item.namespace)
@@ -317,7 +320,7 @@ struct OverviewView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(item.name) in \(item.namespace): \(item.why). Open.")
 
-            Button("Logs") { openLogs(for: item) }
+            Button("Live Tail") { openLogs(for: item) }
                 .buttonStyle(Theme.SoftPill())
                 .help("Open live logs for \(item.name)")
             if item.type == .deployments,
@@ -331,7 +334,7 @@ struct OverviewView: View {
                     ) { await state.restartDeployment(dep) }
                 }
                 .buttonStyle(Theme.SoftPill())
-                .help("Rolling restart of \(dep.name)")
+                .help("Rolling restart: replaces every pod, one batch at a time")
             }
         }
         .padding(.horizontal, 12)
@@ -369,10 +372,9 @@ struct OverviewView: View {
                 Circle()
                     .fill(pod.phase == "Running" ? Theme.ok : Theme.bad)
                     .frame(width: 7, height: 7)
-                Text(pod.name)
+                Text(verbatim: ResourceNameText.wrappable(pod.name))
                     .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .resourceName(pod.name)
                 MetricChip(icon: "cpu", text: "\(cpu)m", hue: Theme.cpu)
                 Spacer()
                 NamespaceBadge(name: pod.namespace)

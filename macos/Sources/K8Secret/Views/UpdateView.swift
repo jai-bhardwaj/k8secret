@@ -54,6 +54,8 @@ struct UpdateBannerView: View {
                                 .foregroundStyle(Theme.text2)
                         }
                         .buttonStyle(.plain)
+                        .help("Dismiss")
+                        .accessibilityLabel("Dismiss update")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -92,6 +94,8 @@ struct UpdateBannerView: View {
                         .foregroundStyle(Theme.text2)
                 }
                 .buttonStyle(.plain)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss update error")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)

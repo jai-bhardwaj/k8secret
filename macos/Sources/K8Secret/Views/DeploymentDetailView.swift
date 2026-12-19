@@ -151,8 +151,7 @@ struct DeploymentDetailView: View {
             Text(dep.name)
                 .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .fullName()
             HStack(spacing: 12) {
                 statusBadge(dep)
             }
@@ -164,10 +163,10 @@ struct DeploymentDetailView: View {
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh")
+        .help("Refresh (⌘R)")
         Button("Restart") {
             state.confirm(
                 title: "Restart \(dep.name)?",
@@ -177,7 +176,7 @@ struct DeploymentDetailView: View {
             ) { await state.restartDeployment(dep) }
         }
             .buttonStyle(Theme.SoftPill())
-            .help("Rolling restart — recreates every pod")
+            .help("Rolling restart: replaces every pod, one batch at a time")
         if dep.replicas > 0 {
             Button("Stop") { state.requestScale(dep, to: 0) }
                 .buttonStyle(Theme.DangerPill())
@@ -189,43 +188,28 @@ struct DeploymentDetailView: View {
 
     private func liveTailButton(_ dep: K8sDeployment) -> some View {
         Button {
-            let matchingPods = state.pods.filter { $0.name.hasPrefix(dep.name) }
-            if matchingPods.isEmpty {
-                Task {
-                    let allPods = (try? await K8sClient().listPodsAfterConnect(
-                        context: state.context, namespace: dep.namespace)) ?? []
-                    let depPods = allPods.filter { $0.name.hasPrefix(dep.name) }
-                    if depPods.isEmpty {
-                        state.showToast("No pods found for \(dep.name)", isError: true)
-                        return
-                    }
-                    let podNames = depPods.map(\.name).joined(separator: ",")
-                    openWindow(id: "log-stream", value: LogStreamID(
-                        context: state.context, namespace: dep.namespace,
-                        pod: podNames, container: ""
-                    ))
+            Task {
+                // Pods are matched by owner (their ReplicaSet), from a fresh
+                // read of this namespace. Matching by name prefix pulled in
+                // other deployments' pods ("api" took "api-gateway-…") and
+                // could read a stale list from another scope.
+                let all = (try? await K8sClient().listPodsAfterConnect(
+                    context: state.context, namespace: dep.namespace)) ?? []
+                let depPods = all.filter { OverviewView.owningDeployment(of: $0, in: [dep]) != nil }
+                guard !depPods.isEmpty else {
+                    state.showToast("No pods found for \(dep.name)", isError: true)
+                    return
                 }
-            } else {
-                let podNames = matchingPods.map(\.name).joined(separator: ",")
                 openWindow(id: "log-stream", value: LogStreamID(
                     context: state.context, namespace: dep.namespace,
-                    pod: podNames, container: ""
+                    pod: depPods.map(\.name).joined(separator: ","), container: ""
                 ))
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "text.line.last.and.arrowtriangle.forward")
-                    .font(.system(size: 12))
-                Text("Live Tail")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(accent.opacity(0.3), lineWidth: 1))
+            Label("Live Tail", systemImage: "play.circle")
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(accent)
+        .buttonStyle(Theme.SoftPill())
+        .help("Stream logs from every pod of \(dep.name) in a new window")
     }
 
     private func statusBadge(_ dep: K8sDeployment) -> some View {
@@ -340,12 +324,14 @@ struct DeploymentDetailView: View {
                 Button("Apply") { commitReplicaInput(dep) }
                     .buttonStyle(Theme.PrimaryPill())
                     .disabled(state.scaling || displayedReplicas(dep) == dep.replicas)
-                    .keyboardShortcut(.defaultAction)
+                    // No window-wide Return here: it fired Apply from any
+                    // other field (a list filter, a search) and from under
+                    // open panels. Return in the replica field still applies.
 
                 Spacer(minLength: 0)
             }
 
-            Text("Steppers count from the number shown, never a stale cluster read. Jumps of ±5 or more, and any scale to zero, confirm first. Ceiling \(Self.maxReplicas).")
+            Text("Steppers count from the number shown, never a stale cluster read. Scaling up by 5 or more, and any scale to zero, confirm first (any change on production). Ceiling \(Self.maxReplicas).")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.text3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -480,11 +466,10 @@ struct DeploymentDetailView: View {
                 .foregroundStyle(Theme.text3)
                 ForEach(pods) { pod in
                     HStack(spacing: 12) {
-                        Text(pod.name)
+                        Text(verbatim: ResourceNameText.wrappable(pod.name))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .resourceName(pod.name)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(pod.ready)
                             .font(.system(size: 12, design: .monospaced))
@@ -509,15 +494,6 @@ struct DeploymentDetailView: View {
         }
     }
 
-    private func statusColor(_ dep: K8sDeployment) -> Color {
-        switch dep.status {
-        case .running: return Theme.ok
-        case .updating: return Theme.warn
-        case .failed: return Theme.bad
-        case .scaled: return Theme.cpu
-        case .degraded: return Theme.bad
-        }
-    }
 
     private func statusInfo(_ dep: K8sDeployment) -> (String, Color) {
         switch dep.status {

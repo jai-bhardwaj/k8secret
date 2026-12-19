@@ -47,19 +47,19 @@ struct IngressRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(ingress.name)
+                Text(verbatim: ResourceNameText.wrappable(ingress.name))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(ingress.name)
+                    .resourceName(ingress.name)
                     .layoutPriority(1)
                 Spacer(minLength: 4)
                 StatusPill(text: ingress.tls ? "TLS" : "no TLS",
                            color: ingress.tls ? Theme.ok : Theme.warn)
+                    .fixedSize()
                 Text(ingress.age)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             HStack(spacing: 6) {
                 // Namespace leads the second line, as in every other list.
@@ -87,11 +87,10 @@ struct IngressDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     DetailBreadcrumb(type: "ingresses", namespace: ing.namespace)
                     HStack(spacing: 10) {
-                        Text(ing.name)
+                        Text(verbatim: ResourceNameText.wrappable(ing.name))
                             .font(.system(size: 17, weight: .bold, design: .monospaced))
                             .kerning(-0.25)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .resourceName(ing.name)
                         StatusPill(text: ing.tls ? "TLS terminated" : "no TLS",
                                    color: ing.tls ? Theme.ok : Theme.warn)
                         Spacer()
@@ -182,8 +181,7 @@ struct IngressDetailView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(Theme.ChipButton())
                     .help("Open service \(rule.serviceName)")
                 }
                 .padding(.vertical, 7)
@@ -198,11 +196,18 @@ struct IngressDetailView: View {
         }
     }
 
+    /// The backend lives in the ingress's own namespace; matching by name
+    /// alone could open a same-named service somewhere else.
     private func jumpToService(_ name: String) {
+        let namespace = state.selectedIngress?.namespace
         Task {
             await state.selectResourceType(.services)
-            if let svc = state.services.first(where: { $0.name == name }) {
+            if let svc = state.services.first(where: {
+                $0.name == name && (namespace == nil || $0.namespace == namespace)
+            }) {
                 state.selectedService = svc
+            } else {
+                state.showToast("Service \(name) isn't in the current namespace scope", isError: true)
             }
         }
     }

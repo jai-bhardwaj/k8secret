@@ -65,7 +65,7 @@ let tourSteps: [TourStep] = [
              body: "Values are masked until you ask for them, and nothing leaves the window without you saying so."),
     TourStep(spot: .clusterSwitcher,
              title: "Every window is one cluster",
-             body: "This is the switcher, opened from the status bar. Pick a cluster to move this window, or ⌘N to open another cluster in a window of its own.",
+             body: "This is the cluster switcher (⌃⌘K, or the cluster pill in the toolbar). Pick a cluster to move this window, or ⌘N to open another cluster in a window of its own.",
              opensClusterSwitcher: true),
 ]
 
@@ -179,6 +179,9 @@ struct GuidedTourView: View {
         .onChange(of: step, initial: true) { _, _ in
             let switcher = current?.opensClusterSwitcher ?? false
             let namespaces = current?.opensNamespaceMenu ?? false
+            // The tour says "the cluster pill in the toolbar", so the switcher
+            // opens there, not above the status bar.
+            if switcher { state.clusterSwitcherFromToolbar = true }
             if state.clusterSwitcherOpen != switcher { state.clusterSwitcherOpen = switcher }
             if state.namespaceMenuOpen != namespaces { state.namespaceMenuOpen = namespaces }
         }

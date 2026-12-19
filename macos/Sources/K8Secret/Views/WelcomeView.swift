@@ -88,7 +88,7 @@ struct FirstRunView: View {
                 Text("Welcome to K8Secret")
                     .font(.system(size: 27, weight: .light))
                     .foregroundStyle(Theme.text)
-                Text("Pick a kubeconfig context to connect. You can switch any time from the status bar.")
+                Text("Pick a kubeconfig context to connect. You can switch any time from the cluster pill in the toolbar, or with ⌃⌘K.")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.text2)
                     .multilineTextAlignment(.center)
@@ -105,11 +105,10 @@ struct FirstRunView: View {
                         Button { onPick(ctx) } label: {
                             HStack(spacing: 10) {
                                 Circle().fill(Theme.ClusterTint.default.color).frame(width: 9, height: 9)
-                                Text(ctx)
+                                Text(verbatim: ResourceNameText.wrappable(ctx))
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(Theme.text)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    .resourceName(ctx)
                                 Spacer(minLength: 12)
                                 Image(systemName: "arrow.right")
                                     .font(.system(size: 11, weight: .semibold))

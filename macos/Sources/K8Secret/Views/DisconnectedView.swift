@@ -31,7 +31,7 @@ struct DisconnectedView: View {
             // Context picker — lets the user choose which cluster to connect to
             if !state.availableContexts.isEmpty {
                 VStack(spacing: 10) {
-                    Text("Select a context to connect")
+                    Text("Pick a cluster to connect")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(Theme.text2)
 
@@ -46,10 +46,9 @@ struct DisconnectedView: View {
                                         .foregroundStyle(Theme.text2)
                                         .frame(width: 20)
 
-                                    Text(ctx)
+                                    Text(verbatim: ResourceNameText.wrappable(ctx))
                                         .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .resourceName(ctx)
 
                                     Spacer()
 
@@ -86,6 +85,7 @@ struct DisconnectedView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
             .buttonStyle(Theme.PrimaryPill())
+            .keyboardShortcut(.defaultAction)   // Return retries
             .controlSize(.large)
             .tint(accent)
 

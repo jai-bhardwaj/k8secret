@@ -164,8 +164,11 @@ struct ContentView: View {
                             .onTapGesture { state.clusterSwitcherOpen = false }
                         // Esc closes it even when nothing in it has focus (with
                         // a few clusters there is no search field to hold it).
+                        // Not while the tour has it open: Esc there ends the
+                        // tour, rather than closing the panel under its card.
                         Button("") { state.clusterSwitcherOpen = false }
                             .keyboardShortcut(.cancelAction)
+                            .disabled(state.tourStep != nil)
                             .hidden()
                         if state.clusterSwitcherFromToolbar {
                             // Opened from the toolbar pill or ⌃⌘K: hangs from
@@ -1127,11 +1130,10 @@ struct NamespaceMenuPanel: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(accent)
                         .opacity(isCurrent ? 1 : 0)
-                    Text(name)
+                    Text(verbatim: ResourceNameText.wrappable(name))
                         .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                         .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .resourceName(name)
                     Spacer(minLength: 8)
                     if let detail {
                         Text(detail)
@@ -1164,6 +1166,7 @@ struct ClusterSwitcherPanel: View {
     /// nil until the rows have been measured; the estimate covers the first
     /// frame so the panel never opens at one size and settles at another.
     @State private var rowsHeight: CGFloat?
+    @FocusState private var panelFocused: Bool
     @FocusState private var searchFocused: Bool
 
     private struct RowsHeight: PreferenceKey {
@@ -1290,7 +1293,7 @@ struct ClusterSwitcherPanel: View {
                                     name: ctx,
                                     tint: tint(for: ctx),
                                     isCurrent: ctx == state.context,
-                                    isHighlighted: searchable && index == highlighted
+                                    isHighlighted: index == highlighted
                                 ) {
                                     pick(ctx)
                                 }
@@ -1313,6 +1316,7 @@ struct ClusterSwitcherPanel: View {
                     .onPreferenceChange(RowsHeight.self) { rowsHeight = $0 }
                     .onAppear {
                         searchFocused = searchable
+                        panelFocused = !searchable
                         // Debug-only, same contract as the tour hooks.
                         if let seeded = ProcessInfo.processInfo.environment["K8SECRET_UITEST_CLUSTERQUERY"] {
                             query = seeded
@@ -1339,8 +1343,14 @@ struct ClusterSwitcherPanel: View {
         .popGlass(radius: 14)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .tourSpot(.clusterSwitcher)
+        // ↑/↓ and Return work with or without the search field (it only
+        // shows past four clusters); before, a short list ignored them.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($panelFocused)
         .onKeyPress(.downArrow) { move(1); return .handled }
         .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onKeyPress(.return) { activate(); return .handled }
         .onExitCommand { state.clusterSwitcherOpen = false }
     }
 
@@ -1385,11 +1395,10 @@ struct ClusterSwitcherPanel: View {
                             .frame(width: 9, height: 9)
                             .shadow(color: tint.color.opacity(0.6), radius: 3)
                     }
-                    Text(name)
+                    Text(verbatim: ResourceNameText.wrappable(name))
                         .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                         .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .resourceName(name)
                     if tint != nil, AppState.looksLikeProduction(name) {
                         Text("PROD")
                             .font(.system(size: 8.5, weight: .bold))
@@ -1500,6 +1509,7 @@ struct ConfirmDialogView: View {
     /// The destructive choice when it is not the default: the soft pill,
     /// speaking in red.
     struct SoftDangerPill: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .bold))
@@ -1508,6 +1518,7 @@ struct ConfirmDialogView: View {
                 .foregroundStyle(Theme.bad)
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Capsule().fill(Theme.raised))
+                .opacity(isEnabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(Theme.spring, value: configuration.isPressed)
         }
@@ -1524,6 +1535,7 @@ struct ConfirmDialogView: View {
     /// the prototype's dialog grammar.
     struct DangerAwarePill: ButtonStyle {
         let destructive: Bool
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .bold))
@@ -1533,6 +1545,7 @@ struct ConfirmDialogView: View {
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .background(Capsule().fill(.white))
                 .shadow(color: .black.opacity(0.32), radius: 9, y: 4)
+                .opacity(isEnabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(Theme.spring, value: configuration.isPressed)
         }

@@ -9,7 +9,7 @@ struct ServicesListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its services.")
                 }
@@ -109,16 +109,16 @@ struct ServiceRow: View {
             // as in the other lists. Side by side in this narrow column the
             // two squeezed each other to "k…ns kube…".
             VStack(alignment: .leading, spacing: 3) {
-                Text(service.name)
+                Text(verbatim: ResourceNameText.wrappable(service.name))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .resourceName(service.name)
                 if showNamespace {
                     NamespaceBadge(name: service.namespace)
                         .fixedSize()
                 }
             }
+            .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
 
@@ -140,15 +140,6 @@ struct ServiceRow: View {
     }
 
 
-    private var serviceIcon: String {
-        switch service.type.lowercased() {
-        case "loadbalancer": return "globe"
-        case "nodeport": return "arrow.up.forward.app"
-        case "clusterip": return "network"
-        case "externalname": return "link"
-        default: return "network"
-        }
-    }
 
     private var typeBadge: some View {
         // "ClusterIP" was being hyphenated across two lines as "Clus-terIP".

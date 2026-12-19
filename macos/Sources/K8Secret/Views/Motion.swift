@@ -15,6 +15,9 @@ enum Motion {
     static let stateChange = Animation.easeOut(duration: 0.15 * scale)
     /// Panels and banners entering or leaving.
     static let panel = Animation.easeInOut(duration: 0.25 * scale)
+    /// A bar or count moving to a new value (rollout progress, ready counts):
+    /// slow enough to read as a change, not a jump.
+    static let progress = Animation.easeInOut(duration: 0.5 * scale)
 
     /// Debug-only: stretches every duration so a 250ms transition can be
     /// inspected frame by frame. Inert without the environment variable, same
