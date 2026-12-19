@@ -25,6 +25,80 @@ enum EnvExport {
     static func render(_ pairs: [(String, String)]) -> String {
         pairs.map { "\($0.0)=\(quote($0.1))" }.joined(separator: "\n")
     }
+
+    /// Read a `.env` back: the inverse of `render`, so Export then Import
+    /// returns the same values. Double-quoted values undo `quote`'s escapes
+    /// (`\n`, `\"`, `\\`, `\t`) and may also span several raw lines, as a
+    /// pasted certificate does. Single-quoted values are taken literally.
+    /// Bare values are trimmed. Blank lines, `#` comments and an `export `
+    /// prefix are skipped; lines without `=` are ignored.
+    static func parse(_ text: String) -> [(String, String)] {
+        var result: [(String, String)] = []
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var i = 0
+        while i < lines.count {
+            var line = lines[i].trimmingCharacters(in: .whitespaces)
+            i += 1
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("export ") { line = String(line.dropFirst(7)) }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty else { continue }
+            let raw = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+
+            if raw.hasPrefix("\"") {
+                // Gather raw lines until the closing unescaped quote.
+                var body = String(raw.dropFirst())
+                while closingQuote(in: body) == nil, i < lines.count {
+                    body += "\n" + lines[i]
+                    i += 1
+                }
+                if let end = closingQuote(in: body) {
+                    body = String(body[..<end])
+                }
+                result.append((key, unescape(body)))
+            } else if raw.hasPrefix("'"), raw.count >= 2, raw.hasSuffix("'") {
+                result.append((key, String(raw.dropFirst().dropLast())))
+            } else {
+                result.append((key, raw))
+            }
+        }
+        return result
+    }
+
+    /// Index of the first `"` not escaped by a backslash.
+    private static func closingQuote(in s: String) -> String.Index? {
+        var escaped = false
+        for idx in s.indices {
+            let c = s[idx]
+            if escaped { escaped = false; continue }
+            if c == "\\" { escaped = true; continue }
+            if c == "\"" { return idx }
+        }
+        return nil
+    }
+
+    private static func unescape(_ s: String) -> String {
+        var out = ""
+        var escaped = false
+        for c in s {
+            if escaped {
+                switch c {
+                case "n": out.append("\n")
+                case "t": out.append("\t")
+                case "r": out.append("\r")
+                default: out.append(c)   // \\ and \" and anything else
+                }
+                escaped = false
+            } else if c == "\\" {
+                escaped = true
+            } else {
+                out.append(c)
+            }
+        }
+        if escaped { out.append("\\") }
+        return out
+    }
 }
 
 /// The export sheet both Secrets and ConfigMaps use.
@@ -81,10 +155,10 @@ struct EnvExportSheet: View {
 
     private func copyAll() {
         // The same concealed clipboard single-key copies use: invisible to
-        // clipboard managers, cleared after 30 seconds.
+        // clipboard managers, cleared after SecretPasteboard.clearAfter.
         SecretPasteboard.copySecret(rendered)
         dismiss()
-        state.showToast("\(title).env copied — clipboard clears in 30 s")
+        state.showToast("\(title).env copied — clipboard clears in \(Int(SecretPasteboard.clearAfter)) s")
     }
 
     private func saveToFile() {

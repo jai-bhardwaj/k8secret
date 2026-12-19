@@ -517,10 +517,12 @@ enum ToolbarGeometry {
                       height: inContent.height)
     }
 
-    /// The namespace scope pill: second of the hosted items.
-    static let namespacePill = 1
-    /// The ⌘K search pill: third, after the flexible space (which hosts no view).
-    static let searchPill = 2
+    /// The cluster pill: second of the hosted items, after the sidebar toggle.
+    static let clusterPill = 1
+    /// The namespace scope pill: third.
+    static let namespacePill = 2
+    /// The ⌘K search pill: fourth, after the flexible space (which hosts no view).
+    static let searchPill = 3
 }
 
 

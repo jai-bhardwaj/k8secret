@@ -95,7 +95,7 @@ struct ServiceDetailView: View {
 
     private func headerInfo(_ svc: K8sService) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            DetailBreadcrumb(type: "services")
+            DetailBreadcrumb(type: "services", namespace: svc.namespace)
                 .padding(.bottom, 2)
             Text(svc.name)
                 .font(.system(size: 17, weight: .bold, design: .monospaced))

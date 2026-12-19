@@ -393,6 +393,20 @@ extension K8sPod {
     var isCrashLooping: Bool {
         containers.contains { $0.stateReason == "CrashLoopBackOff" }
     }
+
+    /// Crash-looping, or caught between two crashes: running but not ready
+    /// after restarting. Kubernetes reports CrashLoopBackOff only while it
+    /// waits to restart, so `isCrashLooping` alone flickered off each time the
+    /// container came back up, and the Overview's health number jumped.
+    var isRestartLooping: Bool {
+        isCrashLooping || (phase == "Running" && readyCount < totalCount && restarts > 0)
+    }
+
+    /// Where it should be: running, ready and not crash-looping, or finished
+    /// (a completed job pod is done, not broken).
+    var isHealthy: Bool {
+        (phase == "Running" && !isRestartLooping && readyCount == totalCount) || phase == "Succeeded"
+    }
 }
 
 struct PodMetrics: Hashable {

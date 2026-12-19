@@ -34,6 +34,21 @@ final class AppState {
     var clusterTint: Theme.ClusterTint = .ocean
     /// Sidebar rail collapse (56pt icon rail vs 208pt full sidebar). Persisted
     /// app-wide — it's a workspace preference, not a per-context one.
+    /// Whether the open cluster switcher hangs from the toolbar pill (true) or
+    /// rises from the status bar (false).
+    var clusterSwitcherFromToolbar = false
+
+    func openClusterSwitcher(fromToolbar: Bool) {
+        clusterSwitcherFromToolbar = fromToolbar
+        clusterSwitcherOpen.toggle()
+    }
+
+    /// Bumped by ⌘\ and the toolbar's sidebar button. The sidebar decides what
+    /// a toggle means: collapse or expand when the window has room, open or
+    /// close the flyout when a narrow window has forced the rail.
+    var sidebarToggleRequest = 0
+    func toggleSidebar() { sidebarToggleRequest += 1 }
+
     var sidebarCollapsed = UserDefaults.standard.bool(forKey: "sidebarCollapsed") {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "sidebarCollapsed") }
     }
@@ -127,24 +142,51 @@ final class AppState {
         let scope = currentScopeKey
         guard selectedNamespace != nil || allNamespaces else { return }
 
-        async let secrets = (try? listScoped { [client] in try await client.listSecrets(namespace: $0) })?.count
-        async let deployments = (try? listScoped { [client] in try await client.listDeployments(namespace: $0) })?.count
-        async let pods = (try? listScoped { [client] in try await client.listPods(namespace: $0) })?.count
-        async let services = (try? listScoped { [client] in try await client.listServices(namespace: $0) })?.count
-        async let configMaps = (try? listScoped { [client] in try await client.listConfigMaps(namespace: $0) })?.count
-        async let cronJobs = (try? listScoped { [client] in try await client.listCronJobs(namespace: $0) })?.count
-        async let ingresses = (try? listScoped { [client] in try await client.listIngresses(namespace: $0) })?.count
+        // The counts need every list anyway, so keep the lists: opening any
+        // screen in this scope then shows its rows at once and refreshes in
+        // the background, instead of waiting on a fresh read each time.
+        // (The counts used to fetch all seven lists and throw them away.)
+        async let secrets = try? listScoped { [client] in try await client.listSecrets(namespace: $0) }
+        async let deployments = try? listScoped { [client] in try await client.listDeployments(namespace: $0) }
+        async let pods = try? listScoped { [client] in try await client.listPods(namespace: $0) }
+        async let services = try? listScoped { [client] in try await client.listServices(namespace: $0) }
+        async let configMaps = try? listScoped { [client] in try await client.listConfigMaps(namespace: $0) }
+        async let cronJobs = try? listScoped { [client] in try await client.listCronJobs(namespace: $0) }
+        async let ingresses = try? listScoped { [client] in try await client.listIngresses(namespace: $0) }
+        let (sec, dep, pod, svc, cm, cj, ing) = await (secrets, deployments, pods, services, configMaps, cronJobs, ingresses)
 
-        let counted: [ResourceType: Int?] = await [
-            .secrets: secrets, .deployments: deployments, .pods: pods,
-            .services: services, .configmaps: configMaps,
-            .cronjobs: cronJobs, .ingresses: ingresses,
-        ]
         // The scope can change while seven lists are in flight; counts for a
         // namespace the user has left are worse than none.
         guard scope == currentScopeKey else { return }
-        sidebarCounts = counted.compactMapValues { $0 }
+        var counted: [ResourceType: Int] = [:]
+        counted[.secrets] = sec?.count
+        counted[.deployments] = dep?.count
+        counted[.pods] = pod?.count
+        counted[.services] = svc?.count
+        counted[.configmaps] = cm?.count
+        counted[.cronjobs] = cj?.count
+        counted[.ingresses] = ing?.count
+        sidebarCounts = counted
         sidebarCountsScope = scope
+
+        // Prefill the lists not on screen. The one on screen has its own
+        // load, watch and selection, so it is left alone.
+        let onScreen: ResourceType? = {
+            if case .resource(let t) = selectedDestination { return t }
+            return nil
+        }()
+        func prefill<T>(_ type: ResourceType, _ list: [T]?, _ assign: ([T]) -> Void) {
+            guard type != onScreen, let list else { return }
+            assign(list)
+            listScopeStamp[type] = scope
+        }
+        prefill(.secrets, sec) { self.secrets = $0 }
+        prefill(.deployments, dep) { self.deployments = $0 }
+        prefill(.pods, pod) { self.pods = $0 }
+        prefill(.services, svc) { self.services = $0 }
+        prefill(.configmaps, cm) { self.configMaps = $0 }
+        prefill(.cronjobs, cj) { self.cronJobs = $0 }
+        prefill(.ingresses, ing) { self.ingresses = $0 }
     }
 
     /// Count for the sidebar: the loaded length when that list belongs to the
@@ -392,8 +434,10 @@ final class AppState {
     /// Best-effort guess that the current context is production, used only to *add*
     /// friction — never to remove it. A false positive costs one extra click; a
     /// false negative leaves behaviour exactly as it would be otherwise.
-    var looksLikeProduction: Bool {
-        let name = context.lowercased()
+    var looksLikeProduction: Bool { Self.looksLikeProduction(context) }
+
+    static func looksLikeProduction(_ contextName: String) -> Bool {
+        let name = contextName.lowercased()
         return ["prod", "production", "prd", "live"].contains { token in
             name == token
                 || name.hasPrefix("\(token)-") || name.hasSuffix("-\(token)")
@@ -446,7 +490,12 @@ final class AppState {
         return favourites.pinned(list, .deployment, namespace: \.namespace, name: \.name)
     }
 
+    /// Set from the Overview's "Pods healthy" card: show only the pods that
+    /// aren't healthy. Cleared on leaving the list, or from its chip.
+    var podsUnhealthyOnly = false
+
     var filteredPods: [K8sPod] {
+        let pods = podsUnhealthyOnly ? self.pods.filter { !$0.isHealthy } : self.pods
         if podSearch.isEmpty { return pods }
         return pods.filter {
             $0.name.localizedCaseInsensitiveContains(podSearch) ||
@@ -546,6 +595,23 @@ final class AppState {
             loadClusterTint()
             connectionState = .connected
 
+            // The window opens as soon as the API server answers (see
+            // ContentView), so everything below fills in on screen. The first
+            // reads run side by side instead of one after another: they were a
+            // chain of round trips the user sat through on the launch screen.
+            //
+            // The Overview's own first read ran before there was a connection
+            // and failed; clear that so it says "Checking…" rather than
+            // "couldn't read" while the real read is in flight.
+            let onOverview = selectedDestination == .overview
+            if onOverview {
+                overviewLoaded = false
+                overviewDeploymentsError = nil
+                overviewPodsError = nil
+            }
+            async let overviewRead: Void = onOverview ? loadOverview() : ()
+            async let metricsRead: Void = loadClusterMetrics()
+
             // Fetch cluster info
             if let ver = try? await client.getServerVersion() { k8sVersion = ver }
             // Get user and preferred namespace from the kubeconfig context
@@ -555,16 +621,14 @@ final class AppState {
                 preferredNamespace = cfg.activeNamespace()
             }
 
-            await loadClusterMetrics()
-            startClusterMetricsPolling()
             await loadNamespaces()
             await selectInitialNamespace(preferred: preferredNamespace)
-            // The window opens on Overview, whose .task fired before the
-            // namespace list existed — so its first load saw an empty cluster
-            // and reported 0/0 in perfect confidence. Load it again now that
-            // there are namespaces to span.
+            await metricsRead
+            startClusterMetricsPolling()
+            // The window opens on Overview, whose .task fired before there was
+            // a connection, so its read is redone above (overviewRead).
+            await overviewRead
             if selectedDestination == .overview {
-                await loadOverview()
                 startDestinationPolling(every: 10) { [weak self] in await self?.loadOverview() }
             }
         } catch {
@@ -576,6 +640,11 @@ final class AppState {
         guard newContext != context else { return }
         UserDefaults.standard.set(newContext, forKey: Self.lastContextKey)
         Self.rememberRecentContext(newContext)
+        // Show where you're going at once: the pill, crumbs and tint change
+        // before the new cluster has answered, rather than after.
+        clusterSwitcherOpen = false
+        context = newContext
+        loadClusterTint()
 
         // Drop *everything* from the previous cluster before connecting to the new
         // one. Leaving deployments/pods/services behind meant that after switching
@@ -696,6 +765,7 @@ final class AppState {
         secretSearch = ""
         deploymentSearch = ""
         podSearch = ""
+        podsUnhealthyOnly = false
         serviceSearch = ""
         kvSearch = ""
         podLogs = ""
@@ -1806,12 +1876,12 @@ final class AppState {
 
         let what: String
         if takingDown {
-            what = "Scale \(dep.name) to 0 replicas? It will stop serving traffic."
+            what = "Scale \(dep.name) in \(dep.namespace) to 0 replicas? It will stop serving traffic."
         } else if bigJump {
-            what = "Scale \(dep.name) from \(dep.replicas) to \(replicas) replicas? "
+            what = "Scale \(dep.name) in \(dep.namespace) from \(dep.replicas) to \(replicas) replicas? "
                  + "That's \(jump) more pod\(jump == 1 ? "" : "s") to schedule."
         } else {
-            what = "Scale \(dep.name) from \(dep.replicas) to \(replicas) replicas?"
+            what = "Scale \(dep.name) in \(dep.namespace) from \(dep.replicas) to \(replicas) replicas?"
         }
 
         confirm(
@@ -2076,6 +2146,15 @@ final class AppState {
 
     // MARK: - Refresh
 
+    /// ⌘R: re-read whatever this window is showing.
+    func refreshCurrentDestination() async {
+        switch selectedDestination {
+        case .overview: await loadOverview()
+        case .events: await loadClusterEvents()
+        case .resource: await refreshCurrentResource()
+        }
+    }
+
     func refreshCurrentResource() async {
         await loadResourcesForCurrentType(restartWatch: false)
 
@@ -2156,7 +2235,7 @@ final class AppState {
         if !deletions.isEmpty { parts.append("delete \(deletions.count)") }
         let summary = parts.joined(separator: ", ")
 
-        var message = "This will \(summary) key\(changeCount == 1 ? "" : "s") in \(secret.name)."
+        var message = "This will \(summary) key\(changeCount == 1 ? "" : "s") in \(secret.name) in \(secret.namespace)."
         if !deletions.isEmpty {
             message += "\n\nDeleted keys can't be recovered: \(deletions.sorted().joined(separator: ", "))."
         }
@@ -2240,8 +2319,12 @@ final class AppState {
 
     var isLocked = false
 
+    /// Pointer and key activity push the auto-lock back out. It never unlocks:
+    /// a lock clears the values from memory, so only "Show values" (which
+    /// re-fetches them) may end it. Unlocking here used to turn "Values hidden"
+    /// into an empty secret the moment the mouse moved.
     func noteUserActivity() {
-        isLocked = false
+        guard !isLocked else { return }
         scheduleAutoLock()
     }
 

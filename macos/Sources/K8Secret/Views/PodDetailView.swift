@@ -37,7 +37,7 @@ struct PodDetailView: View {
     private func podDetail(_ pod: K8sPod) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                DetailBreadcrumb(type: "pods")
+                DetailBreadcrumb(type: "pods", namespace: pod.namespace)
                 headerSection(pod)
             }
             .padding(.horizontal, 24)
@@ -161,7 +161,7 @@ struct PodDetailView: View {
         Button("Delete") {
             state.confirm(
                 title: "Delete \(pod.name)?",
-                message: "If a controller owns this pod, Kubernetes will start a replacement immediately.",
+                message: "In \(pod.namespace). If a controller owns this pod, Kubernetes will start a replacement immediately.",
                 confirmLabel: "Delete"
             ) { await state.deletePod(pod) }
         }

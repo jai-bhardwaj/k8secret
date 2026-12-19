@@ -100,7 +100,7 @@ struct SecretDetailView: View {
 
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                DetailBreadcrumb(type: "secrets")
+                DetailBreadcrumb(type: "secrets", namespace: state.selectedSecret?.namespace)
                 Text(state.selectedSecret?.name ?? "")
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)

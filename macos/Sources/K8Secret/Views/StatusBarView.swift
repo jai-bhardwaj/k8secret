@@ -43,7 +43,7 @@ struct StatusBarView: View {
             // The connection segment is the cluster switcher (the VS Code
             // status-bar pattern): click it and the picker rises from here.
             Button {
-                state.clusterSwitcherOpen.toggle()
+                state.openClusterSwitcher(fromToolbar: false)
             } label: {
                 HStack(spacing: 6) {
                     Circle()

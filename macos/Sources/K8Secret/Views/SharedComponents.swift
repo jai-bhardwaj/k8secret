@@ -620,12 +620,16 @@ struct ListColumnHeader: View {
 struct DetailBreadcrumb: View {
     @Environment(AppState.self) private var state
     let type: String
+    /// The open resource's own namespace. With "All namespaces" chosen the
+    /// scope alone said "all", so two same-named resources looked identical
+    /// once opened.
+    var namespace: String? = nil
 
     var body: some View {
         HStack(spacing: 5) {
             Text(state.context)
             Text("/").foregroundStyle(Theme.text3)
-            Text(state.allNamespaces ? "all" : (state.selectedNamespace?.name ?? "—"))
+            Text(namespace ?? (state.allNamespaces ? "all" : (state.selectedNamespace?.name ?? "—")))
             Text("/").foregroundStyle(Theme.text3)
             Text(type)
         }
