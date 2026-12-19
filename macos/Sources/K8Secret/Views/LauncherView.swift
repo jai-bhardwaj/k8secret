@@ -18,6 +18,7 @@ struct LauncherView: View {
     @State private var loadError: String?
     @State private var query = ""
     @State private var highlighted = 0
+    @FocusState private var panelFocused: Bool
     @FocusState private var searchFocused: Bool
 
     /// Same rule as the status-bar switcher: search appears when the list
@@ -117,7 +118,7 @@ struct LauncherView: View {
                                     ContextCardRow(
                                         card: ctx,
                                         isCurrent: ctx.id == currentContext,
-                                        isHighlighted: searchable && index == highlighted
+                                        isHighlighted: index == highlighted
                                     ) {
                                         open(ctx)
                                     }
@@ -143,9 +144,14 @@ struct LauncherView: View {
         .task {
             load()
             searchFocused = searchable
+            panelFocused = !searchable
         }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($panelFocused)
         .onKeyPress(.downArrow) { move(1); return .handled }
         .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onKeyPress(.return) { openHighlighted(); return .handled }
         .onExitCommand { dismissWindow(id: "launcher") }
     }
 
@@ -214,14 +220,13 @@ private struct ContextCardRow: View {
                     .shadow(color: card.tint.color.opacity(0.7), radius: lit ? 7 : 4)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(card.id)
+                        Text(verbatim: ResourceNameText.wrappable(card.id))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .resourceName(card.id)
                         if isCurrent {
                             Text("current")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Theme.text2)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)

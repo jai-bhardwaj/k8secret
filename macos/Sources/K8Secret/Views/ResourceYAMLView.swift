@@ -11,6 +11,9 @@ struct ResourceYAMLView: View {
     let type: ResourceType
     let namespace: String
     let name: String
+    /// When set, the tab offers Edit, which opens the YAML editor. This keeps
+    /// one YAML place per resource: read here, edit from here.
+    var onEdit: (() -> Void)? = nil
 
     @State private var yaml = ""
     @State private var failure: String?
@@ -30,9 +33,16 @@ struct ResourceYAMLView: View {
                         .foregroundStyle(Theme.text3)
                 }
                 Spacer()
+                if let onEdit {
+                    Button(action: onEdit) {
+                        Label("Edit", systemImage: "pencil")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(Theme.SoftPill())
+                    .tip("Edit this resource's YAML")
+                }
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(yaml, forType: .string)
+                    SecretPasteboard.copyPlain(yaml)
                     withAnimation(Motion.stateChange) { copied = true }
                     Task {
                         try? await Task.sleep(for: .seconds(1.6))
@@ -59,6 +69,10 @@ struct ResourceYAMLView: View {
                     .foregroundStyle(Theme.bad)
                     .padding(.horizontal, 20)
             } else {
+                // A two-axis scroll view centres content smaller than itself,
+                // so a short manifest floated in the middle of the pane. The
+                // content is held to at least the viewport, anchored top-left.
+                GeometryReader { viewport in
                 ScrollView([.vertical, .horizontal]) {
                     Text(YAMLHighlighter.attributed(yaml))
                         .font(.system(size: 12, design: .monospaced))
@@ -72,6 +86,9 @@ struct ResourceYAMLView: View {
                             .strokeBorder(Theme.line, lineWidth: 1))
                         .padding(.horizontal, 20)
                         .padding(.bottom, 24)
+                        .frame(minWidth: viewport.size.width, minHeight: viewport.size.height,
+                               alignment: .topLeading)
+                }
                 }
             }
         }

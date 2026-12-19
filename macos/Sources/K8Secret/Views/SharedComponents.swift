@@ -96,10 +96,10 @@ struct NamespaceBadge: View {
 
     var body: some View {
         Text(name)
-            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.text2)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
             .lineLimit(1)
     }
@@ -109,6 +109,9 @@ struct NamespaceBadge: View {
 
 /// The detail pane's summary row: label above, value below, big and tabular.
 struct StatCard: View {
+    /// Every stat card is this tall, so a row of them reads as one grid
+    /// whatever the label or value.
+    static let height: CGFloat = 78
     let label: String
     let value: String
     /// The prototype's `<small>` inside the value — "3 / 5", where the total
@@ -123,8 +126,11 @@ struct StatCard: View {
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(0.8)
                 .foregroundStyle(Theme.text3)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
             (Text(value)
-                .font(.system(size: mono ? 15 : 19, weight: .bold, design: mono ? .monospaced : .default))
+                .font(.system(size: 19, weight: .bold, design: mono ? .monospaced : .default))
                 .foregroundStyle(valueColor ?? Theme.text)
              + Text(suffix ?? "")
                 .font(.system(size: 11.5, weight: .medium))
@@ -135,14 +141,15 @@ struct StatCard: View {
                 .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 19)
-        .padding(.vertical, 17)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 15)
+        .frame(height: Self.height)
         // No border: the prototype's stat is a raised pane on the canvas, and
         // a hairline around it turned it into a box.
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label): \(value)")
+        .accessibilityLabel("\(label): \(value)\(suffix ?? "")")
     }
 }
 
@@ -227,13 +234,14 @@ private struct ScopeSubtitleButton<Label: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Change namespace")
+        .tip("Change namespace")
     }
 }
 
 /// The in-pane filter input — an inset well, not a toolbar item.
 struct FilterField: View {
     @Environment(\.clusterAccent) private var accent
+    @Environment(AppState.self) private var state
     let prompt: String
     @Binding var text: String
     @FocusState private var focused: Bool
@@ -250,9 +258,27 @@ struct FilterField: View {
                     .strokeBorder(focused ? accent : Theme.line, lineWidth: 1)
             )
             .focused($focused)
+            // Esc in the field clears it first, then leaves it — Finder's
+            // and Mail's search behaviour.
+            .onExitCommand {
+                if text.isEmpty { focused = false } else { text = "" }
+            }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
             .motion(Motion.stateChange, value: focused)
+            // ⌘F jumps into the list's filter, as in every Mac list app.
+            .background {
+                // Off while a panel is over the list, so ⌘F there stays the
+                // panel's own (find in the YAML editor, say).
+                let overlaid = state.showYAMLEditor || state.settingsOpen || state.paletteOpen
+                    || state.confirmAction != nil || state.clusterSwitcherOpen || state.namespaceMenuOpen
+                Button("Filter") { focused = true }
+                    .disabled(overlaid)
+                    .keyboardShortcut("f", modifiers: .command)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
     }
 }
 
@@ -293,6 +319,11 @@ struct VNextRow: ViewModifier {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .motion(Motion.stateChange, value: hovering)
+            // VoiceOver reads a row as one item ("api-gateway, payments, 3 of
+            // 3 ready") that opens on activate and says when it's selected,
+            // instead of a scatter of loose labels with no action.
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -352,7 +383,7 @@ struct FavouriteRow: ViewModifier {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
+            .tip(starred ? "Unpin from the top of the list" : "Pin to the top of the list")
             .accessibilityLabel(starred ? "Remove \(name) from favourites" : "Add \(name) to favourites")
         } else {
             Color.clear.frame(width: 14, height: 20)
@@ -417,12 +448,12 @@ struct EmptyPane: View {
         VStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 26))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             Text(title)
                 .font(.system(size: 13.5, weight: .bold))
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
         }
@@ -467,7 +498,7 @@ struct UnderlineTabBar<Tab: Hashable>: View {
             Button(action: action) {
                 Text(label)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isActive ? Color.primary : (hovering ? Color.secondary : Color.secondary.opacity(0.7)))
+                    .foregroundStyle(isActive ? Color.primary : (hovering ? Theme.text2 : Theme.text3))
                     .padding(.horizontal, 13)
                     .padding(.top, 7)
                     .padding(.bottom, 9)
@@ -505,7 +536,7 @@ struct ProgressRing: View {
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
-        .animation(.easeInOut(duration: 0.5), value: fraction)
+        .motion(Motion.progress, value: fraction)
         .accessibilityHidden(true)
     }
 }
@@ -542,7 +573,7 @@ struct RolloutBanner: View {
             .foregroundStyle(Theme.text)
             .lineLimit(failure == nil ? 1 : 2)
             .truncationMode(.middle)
-            .help(failure ?? "")
+            .tip(failure ?? "")
 
             Spacer(minLength: 8)
 
@@ -566,7 +597,7 @@ struct RolloutBanner: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Stop watching this rollout")
+                .tip("Stop watching this rollout")
             }
         }
         .padding(.horizontal, 14)
@@ -578,8 +609,8 @@ struct RolloutBanner: View {
         )
         // Replica counts arrive in steps from the poll; the banner moves
         // between them rather than snapping.
-        .animation(.easeInOut(duration: 0.5), value: ready)
-        .animation(.easeInOut(duration: 0.5), value: total)
+        .motion(Motion.progress, value: ready)
+        .motion(Motion.progress, value: total)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(failure.map { "\(name) rollout failed, \(ready) of \(total) replicas ready. \($0)" }
                             ?? "\(name) rolling out, \(ready) of \(total) replicas ready")
@@ -661,5 +692,47 @@ struct KVDetailRow: View {
         .padding(.vertical, 3.5)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(value)")
+    }
+}
+
+// MARK: - Resource names
+
+enum ResourceNameText {
+    /// The name with a zero-width break after each separator ("-", "_",
+    /// ".", "/"), for display only. Line breaking won't split "-" before a
+    /// digit ("cd-4mm8b"), so pod names broke mid-token, and keys such as
+    /// STRIPE_LIVE_WEBHOOK_… had nowhere to break at all. Hover text and
+    /// anything copied use the real name.
+    static func wrappable(_ name: String) -> String {
+        var out = ""
+        out.reserveCapacity(name.count + 8)
+        for ch in name {
+            out.append(ch)
+            if ch == "-" || ch == "_" || ch == "." || ch == "/" { out.append("\u{200B}") }
+        }
+        return out
+    }
+}
+
+extension View {
+    /// One rule for every resource name in a list, menu or row: wrap onto a
+    /// second line rather than cut (Kubernetes names break cleanly at their
+    /// hyphens), cut in the middle only past two lines, and always show the
+    /// whole name on hover. Detail headers use `fullName()` instead.
+    func resourceName(_ name: String, lines: Int = 2) -> some View {
+        self
+            .lineLimit(lines)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
+            .tip(name)
+    }
+
+    /// A selected resource's name in its detail header: always in full,
+    /// wrapping as needed, and selectable for copying.
+    func fullName() -> some View {
+        self
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 }

@@ -109,7 +109,7 @@ struct K8SecretApp: App {
                 Button("Check for Updates...") {
                     Task {
                         await UpdateChecker.shared.checkForUpdates()
-                        UpdateChecker.shared.sheetRequested = true
+                        UpdateChecker.shared.requestSheet()
                     }
                 }
             }
@@ -120,6 +120,8 @@ struct K8SecretApp: App {
         // of stacking ten identical ones.
         Window("Open a Cluster", id: "launcher") {
             LauncherView()
+                .respectsReduceMotion()
+            .tooltipHost()
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -140,6 +142,8 @@ struct K8SecretApp: App {
         WindowGroup(id: "log-stream", for: LogStreamID.self) { $logID in
             if let logID {
                 LogStreamWindow(logID: logID)
+                    .respectsReduceMotion()
+            .tooltipHost()
             } else {
                 Text("No log stream specified")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -165,6 +169,7 @@ enum MultiWindowProbe {
 /// conformer it is bound to a live scene.
 struct WindowCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.clusterState) private var front
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -176,8 +181,14 @@ struct WindowCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: .command)
 
+            // The front window's cluster, not whichever cluster any window
+            // switched to last (the old behaviour, via the global last context).
             Button("New Window with Current Context") {
-                openWindow(id: "cluster")
+                if let context = front?.context, !context.isEmpty {
+                    openWindow(id: "cluster-ctx", value: ClusterRef.next(context))
+                } else {
+                    openWindow(id: "cluster")
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
@@ -198,6 +209,8 @@ struct ClusterWindow: View {
     var body: some View {
         ContentView()
             .environment(state)
+            .respectsReduceMotion()
+            .tooltipHost()
             // The menu bar's Go and Cluster commands act on the key window's
             // cluster, so each window publishes its own state.
             .focusedSceneValue(\.clusterState, state)

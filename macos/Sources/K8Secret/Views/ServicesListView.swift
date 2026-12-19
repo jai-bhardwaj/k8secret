@@ -9,7 +9,7 @@ struct ServicesListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its services.")
                 }
@@ -21,7 +21,7 @@ struct ServicesListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading services...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -105,23 +105,22 @@ struct ServiceRow: View {
     /// under a header, rather than a card with an icon and a second line.
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Text(service.name)
+            // In the all-namespaces view the namespace sits under the name,
+            // as in the other lists. Side by side in this narrow column the
+            // two squeezed each other to "k…ns kube…".
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: ResourceNameText.wrappable(service.name))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
+                    .resourceName(service.name)
                 if showNamespace {
-                    // The name comes first, but the namespace keeps enough
-                    // room to be read; a long name can't squeeze it to a
-                    // sliver. The full pair is on hover.
                     NamespaceBadge(name: service.namespace)
-                        .frame(minWidth: 40, maxWidth: 96, alignment: .leading)
+                        .fixedSize()
                 }
             }
+            .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
+            .tip(showNamespace ? "\(service.namespace)/\(service.name)" : service.name)
 
             Text(service.clusterIP == "None" ? "—" : service.clusterIP)
                 .font(.system(size: 11, design: .monospaced))
@@ -141,15 +140,6 @@ struct ServiceRow: View {
     }
 
 
-    private var serviceIcon: String {
-        switch service.type.lowercased() {
-        case "loadbalancer": return "globe"
-        case "nodeport": return "arrow.up.forward.app"
-        case "clusterip": return "network"
-        case "externalname": return "link"
-        default: return "network"
-        }
-    }
 
     private var typeBadge: some View {
         // "ClusterIP" was being hyphenated across two lines as "Clus-terIP".

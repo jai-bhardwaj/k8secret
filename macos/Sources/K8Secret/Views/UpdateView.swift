@@ -19,7 +19,7 @@ struct UpdateBannerView: View {
                         if let date = release.date {
                             Text(date)
                                 .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.text2)
                         }
                     }
 
@@ -30,7 +30,7 @@ struct UpdateBannerView: View {
                             .frame(width: 100)
                         Text(verbatim: "\(Int(checker.downloadProgress * 100))%")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                             .frame(width: 32, alignment: .trailing)
                     } else {
                         Button("Details") {
@@ -38,7 +38,7 @@ struct UpdateBannerView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                         Button("Update") {
                             Task { await checker.downloadAndInstall() }
@@ -51,9 +51,11 @@ struct UpdateBannerView: View {
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.text2)
                         }
                         .buttonStyle(.plain)
+                        .tip("Dismiss")
+                        .accessibilityLabel("Dismiss update")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -64,7 +66,7 @@ struct UpdateBannerView: View {
                     ScrollView {
                         Text(release.notes)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                     }
@@ -82,16 +84,18 @@ struct UpdateBannerView: View {
                     .foregroundStyle(Theme.warn)
                 Text(error)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                 Spacer()
                 Button {
                     checker.error = nil
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
                 .buttonStyle(.plain)
+                .tip("Dismiss")
+                .accessibilityLabel("Dismiss update error")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -122,7 +126,7 @@ struct UpdateSheetView: View {
 
                     Text("You're on v\(AppConstants.version)")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                     Divider()
 
@@ -138,7 +142,7 @@ struct UpdateSheetView: View {
                             ProgressView(value: checker.downloadProgress)
                             Text("Downloading... \(Int(checker.downloadProgress * 100))%")
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.text2)
                         }
                     }
 
@@ -167,7 +171,7 @@ struct UpdateSheetView: View {
 
                     Text("K8Secret v\(AppConstants.version) is the latest version.")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                     Button("OK") { dismiss() }
                         .keyboardShortcut(.defaultAction)

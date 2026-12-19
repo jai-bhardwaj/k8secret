@@ -15,6 +15,9 @@ enum Motion {
     static let stateChange = Animation.easeOut(duration: 0.15 * scale)
     /// Panels and banners entering or leaving.
     static let panel = Animation.easeInOut(duration: 0.25 * scale)
+    /// A bar or count moving to a new value (rollout progress, ready counts):
+    /// slow enough to read as a change, not a jump.
+    static let progress = Animation.easeInOut(duration: 0.5 * scale)
 
     /// Debug-only: stretches every duration so a 250ms transition can be
     /// inspected frame by frame. Inert without the environment variable, same
@@ -42,5 +45,27 @@ private struct MotionModifier<V: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.animation(reduceMotion ? nil : animation, value: value)
+    }
+}
+
+extension View {
+    /// Put once at a window's root. With Reduce Motion on, every change in
+    /// the window lands without animation: explicit `withAnimation` blocks,
+    /// implicit `.animation` modifiers and looping effects alike. Without it,
+    /// only the few views using `motion(_:value:)` listened to the setting.
+    func respectsReduceMotion() -> some View {
+        modifier(ReduceMotionRoot())
+    }
+}
+
+private struct ReduceMotionRoot: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transaction { transaction in
+            guard reduceMotion else { return }
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
     }
 }

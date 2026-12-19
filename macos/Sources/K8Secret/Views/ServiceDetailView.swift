@@ -100,8 +100,7 @@ struct ServiceDetailView: View {
             Text(svc.name)
                 .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .fullName()
 
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
@@ -117,12 +116,12 @@ struct ServiceDetailView: View {
 
                 Label("\(svc.ports.count) port\(svc.ports.count == 1 ? "" : "s")", systemImage: "arrow.left.arrow.right")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
 
                 Label(svc.age, systemImage: "clock")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
             }
         }
@@ -133,10 +132,10 @@ struct ServiceDetailView: View {
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh")
+        .tip("Refresh (⌘R)")
 
         if let firstPort = svc.ports.first {
             portForwardButton(svc, port: firstPort)
@@ -194,16 +193,18 @@ struct ServiceDetailView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                     }
                     .buttonStyle(.plain)
+                    .tip("Stop forwarding")
+                    .accessibilityLabel("Stop port forward")
                 }
             } else if existing?.status == .starting {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Starting port forward…")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
                 .accessibilityLabel("Port forward starting")
             } else if existing?.status == .reconnecting {
@@ -213,7 +214,7 @@ struct ServiceDetailView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.warn)
                 }
-                .help(existing?.error ?? "The tunnel dropped and is being re-established.")
+                .tip(existing?.error ?? "The tunnel dropped and is being re-established.")
                 .accessibilityLabel("Port forward reconnecting")
             } else if let failed = existing, failed.status == .failed {
                 HStack(spacing: 8) {
@@ -243,7 +244,7 @@ struct ServiceDetailView: View {
                     if let reason = failed.error {
                         Text(reason)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.text2)
                             .lineLimit(2)
                             .textSelection(.enabled)
                     }
@@ -299,7 +300,7 @@ struct ServiceDetailView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                 Text(value)
                     .font(.system(size: 12, design: .monospaced))
                     .lineLimit(1)
@@ -311,15 +312,14 @@ struct ServiceDetailView: View {
 
             if copyable && value != "None" {
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(value, forType: .string)
+                    SecretPasteboard.copyPlain(value)
                     state.showToast("Copied")
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(IconButtonStyle())
+                .tip("Copy")
+                .accessibilityLabel("Copy \(value)")
             }
         }
         .padding(8)
@@ -362,12 +362,12 @@ struct ServiceDetailView: View {
             portChip("\(port.port)", color: Theme.cpu, label: "Port")
             Image(systemName: "arrow.right")
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             portChip(port.targetPort, color: Theme.ok, label: "Target")
             if let np = port.nodePort {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                 portChip("\(np)", color: Theme.warn, label: "Node")
             }
         }
@@ -378,7 +378,7 @@ struct ServiceDetailView: View {
         portForwardMiniButton(svc, port: port)
         Text(port.protocol_)
             .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.text2)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -392,7 +392,7 @@ struct ServiceDetailView: View {
                 .foregroundStyle(color)
             Text(label)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -424,10 +424,9 @@ struct ServiceDetailView: View {
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(Theme.ChipButton())
                 .tint(Theme.ok)
-                .help("Open http://localhost:\(existing?.localPort ?? 0)")
+                .tip("Open http://localhost:\(existing?.localPort ?? 0)")
                 .accessibilityLabel("Open forwarded port \(existing?.localPort ?? 0) in browser")
 
             case .starting:
@@ -435,7 +434,7 @@ struct ServiceDetailView: View {
                     ProgressView().controlSize(.mini).scaleEffect(0.6)
                     Text("starting")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
                 .accessibilityLabel("Port forward starting")
 
@@ -446,7 +445,7 @@ struct ServiceDetailView: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(Theme.warn)
                 }
-                .help(existing?.error ?? "The tunnel dropped and is being re-established.")
+                .tip(existing?.error ?? "The tunnel dropped and is being re-established.")
                 .accessibilityLabel("Port forward reconnecting")
 
             case .failed:
@@ -464,10 +463,9 @@ struct ServiceDetailView: View {
                         Text("retry").font(.system(size: 10.5, design: .monospaced))
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(Theme.ChipButton())
                 .tint(Theme.bad)
-                .help(existing?.error ?? "Port forward failed. Click to try again.")
+                .tip(existing?.error ?? "Port forward failed. Click to try again.")
                 .accessibilityLabel("Port forward failed, retry")
 
             case .none:
@@ -480,11 +478,10 @@ struct ServiceDetailView: View {
                     )
                 } label: {
                     Image(systemName: "bolt.horizontal")
-                        .font(.system(size: 10))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .help("Forward port \(port.port) to a local port and open it")
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Forward port \(port.port)")
+                .tip("Forward port \(port.port) to a local port and open it")
                 .accessibilityLabel("Port forward port \(port.port)")
             }
         }
@@ -501,7 +498,7 @@ struct ServiceDetailView: View {
                         Text(key)
                             .foregroundStyle(Theme.cpu)
                         Text("=")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                         Text(value)
                             .foregroundStyle(.primary)
                     }
@@ -541,15 +538,13 @@ struct ServiceDetailView: View {
                                 Circle()
                                     .fill(pod.phase == "Running" ? Theme.ok : Theme.bad)
                                     .frame(width: 7, height: 7)
-                                Text(pod.name)
+                                Text(verbatim: ResourceNameText.wrappable(pod.name))
                                     .font(.system(size: 11, design: .monospaced))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    .resourceName(pod.name)
                                 Spacer()
                                 Text(pod.podIP.isEmpty ? "—" : pod.podIP)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
+                                    .foregroundStyle(Theme.text3)
                                     .truncationMode(.middle)
                                 Text(pod.ready)
                                     .font(.system(size: 10.5, design: .monospaced))
@@ -561,7 +556,7 @@ struct ServiceDetailView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Open pod \(pod.name)")
+                        .tip("Open pod \(pod.name)")
                     }
                 }
             }
@@ -584,14 +579,6 @@ struct ServiceDetailView: View {
         }
     }
 
-    private func typeIcon(_ svc: K8sService) -> String {
-        switch svc.type.lowercased() {
-        case "loadbalancer": return "globe"
-        case "nodeport": return "arrow.up.forward.app"
-        case "clusterip": return "network"
-        default: return "network"
-        }
-    }
 }
 
 /// The landing path for a forwarded port, e.g. `/admin/queues`.
@@ -630,7 +617,7 @@ struct PortForwardPathField: View {
                     if wasFocused && !isFocused { commit() }
                 }
                 .accessibilityLabel("Path to open for this port forward")
-                .help("Opened after the port, e.g. /admin/queues. Remembered for this service.")
+                .tip("Opened after the port, e.g. /admin/queues. Remembered for this service.")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)

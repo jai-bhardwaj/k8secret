@@ -47,19 +47,25 @@ struct IngressRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(ingress.name)
+                Text(verbatim: ResourceNameText.wrappable(ingress.name))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                if showNamespace { NamespaceBadge(name: ingress.namespace) }
+                    .resourceName(ingress.name)
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 StatusPill(text: ingress.tls ? "TLS" : "no TLS",
                            color: ingress.tls ? Theme.ok : Theme.warn)
+                    .fixedSize()
                 Text(ingress.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
-            MetricChip(icon: "globe", text: ingress.primaryHost, hue: nil, truncates: true)
+            HStack(spacing: 6) {
+                // Namespace leads the second line, as in every other list.
+                if showNamespace { NamespaceBadge(name: ingress.namespace).fixedSize() }
+                MetricChip(icon: "globe", text: ingress.primaryHost, hue: nil, truncates: true)
+            }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
@@ -81,11 +87,10 @@ struct IngressDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     DetailBreadcrumb(type: "ingresses", namespace: ing.namespace)
                     HStack(spacing: 10) {
-                        Text(ing.name)
+                        Text(verbatim: ing.name)
                             .font(.system(size: 17, weight: .bold, design: .monospaced))
                             .kerning(-0.25)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .fullName()
                         StatusPill(text: ing.tls ? "TLS terminated" : "no TLS",
                                    color: ing.tls ? Theme.ok : Theme.warn)
                         Spacer()
@@ -138,7 +143,7 @@ struct IngressDetailView: View {
             Text(title.uppercased())
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(0.8)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
             content()
         }
     }
@@ -150,7 +155,7 @@ struct IngressDetailView: View {
                 Text("PATH").frame(maxWidth: .infinity, alignment: .leading)
                 Text("SERVICE")
             }
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10.5, weight: .semibold))
             .kerning(0.5)
             .foregroundStyle(Theme.text3)
             .padding(.bottom, 6)
@@ -159,7 +164,7 @@ struct IngressDetailView: View {
                 HStack(spacing: 12) {
                     Text(rule.host)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .lineLimit(1)
                     Text(rule.path)
                         .lineLimit(1)
@@ -176,9 +181,8 @@ struct IngressDetailView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Open service \(rule.serviceName)")
+                    .buttonStyle(Theme.ChipButton())
+                    .tip("Open service \(rule.serviceName)")
                 }
                 .padding(.vertical, 7)
             }
@@ -192,11 +196,18 @@ struct IngressDetailView: View {
         }
     }
 
+    /// The backend lives in the ingress's own namespace; matching by name
+    /// alone could open a same-named service somewhere else.
     private func jumpToService(_ name: String) {
+        let namespace = state.selectedIngress?.namespace
         Task {
             await state.selectResourceType(.services)
-            if let svc = state.services.first(where: { $0.name == name }) {
+            if let svc = state.services.first(where: {
+                $0.name == name && (namespace == nil || $0.namespace == namespace)
+            }) {
                 state.selectedService = svc
+            } else {
+                state.showToast("Service \(name) isn't in the current namespace scope", isError: true)
             }
         }
     }
@@ -212,7 +223,7 @@ struct KVGrid: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 GridRow {
                     Text(row.0)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                         .gridColumnAlignment(.leading)
                     Text(row.1)

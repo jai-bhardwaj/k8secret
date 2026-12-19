@@ -99,7 +99,7 @@ enum Theme {
     // wash of the canvas's own hue rather than as grey — "green on green".
     // These carry enough weight to stay legible on every tint.
     static let text2 = dynamicA(light: 0x241640, lightA: 0.80, dark: 0xFFFFFF, darkA: 0.80)
-    static let text3 = dynamicA(light: 0x241640, lightA: 0.60, dark: 0xFFFFFF, darkA: 0.58)
+    static let text3 = dynamicA(light: 0x241640, lightA: 0.70, dark: 0xFFFFFF, darkA: 0.70)
 
     // MARK: - Surfaces (translucent washes on the canvas — no opaque panels)
 
@@ -281,6 +281,7 @@ enum Theme {
     /// The primary action: a white pill with ink text (CleanMyMac's grammar).
     /// Never a gradient, never a colored glow.
     struct PrimaryPill: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .bold))
@@ -291,6 +292,9 @@ enum Theme {
                 .background(Capsule().fill(.white))
                 .shadow(color: .black.opacity(0.32), radius: 9, y: 4)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                // A disabled pill must look it: these styles never read
+                // isEnabled, so Apply/Run/Export looked live while dead.
+                .opacity(isEnabled ? 1 : 0.45)
                 .animation(Theme.spring, value: configuration.isPressed)
         }
     }
@@ -298,6 +302,7 @@ enum Theme {
     /// Destructive actions: red voice on a soft red wash — never a filled
     /// red slab (the prototype's Stop-button grammar).
     struct DangerPill: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .semibold))
@@ -307,6 +312,9 @@ enum Theme {
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Capsule().fill(Theme.bad.opacity(0.14)))
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                // A disabled pill must look it: these styles never read
+                // isEnabled, so Apply/Run/Export looked live while dead.
+                .opacity(isEnabled ? 1 : 0.45)
                 .animation(Theme.spring, value: configuration.isPressed)
         }
     }
@@ -314,6 +322,7 @@ enum Theme {
     /// Secondary actions: translucent wash pill.
     struct SoftPill: ButtonStyle {
         @Environment(\.colorScheme) private var scheme
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .semibold))
@@ -322,6 +331,28 @@ enum Theme {
                 .foregroundStyle(Theme.text)
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Capsule().fill(Theme.raised))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                // A disabled pill must look it: these styles never read
+                // isEnabled, so Apply/Run/Export looked live while dead.
+                .opacity(isEnabled ? 1 : 0.45)
+                .animation(Theme.spring, value: configuration.isPressed)
+        }
+    }
+
+    /// Small inline actions inside rows (a forwarded port, retry, a link to
+    /// another resource): a compact pill. Replaces the system `.bordered`
+    /// mini buttons, which were the one grey control on the canvas.
+    struct ChipButton: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Theme.raised))
+                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                .opacity(isEnabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(Theme.spring, value: configuration.isPressed)
         }
@@ -573,21 +604,30 @@ extension EnvironmentValues {
 /// point at it. Bordered buttons put a grey box around every action in a
 /// secret's row, so a list of keys read as a toolbar.
 struct IconButtonStyle: ButtonStyle {
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12))
-            .foregroundStyle(hovering ? Theme.text : Theme.text3)
-            .frame(width: 26, height: 26)
-            .background(hovering ? Theme.inset : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-            .animation(Motion.stateChange, value: hovering)
+        IconButtonBody(configuration: configuration)
+    }
+
+    /// Hover state lives in a view: `@State` on a ButtonStyle itself isn't
+    /// reliably installed, so the hover highlight often never appeared.
+    private struct IconButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12))
+                .foregroundStyle(hovering ? Theme.text : Theme.text3)
+                .frame(width: 26, height: 26)
+                .background(hovering ? Theme.inset : .clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.9 : 1)
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .motion(Motion.stateChange, value: hovering)
+        }
     }
 }
 

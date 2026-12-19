@@ -9,7 +9,7 @@ struct PodsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its pods.")
                 }
@@ -21,7 +21,7 @@ struct PodsListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading pods...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -119,22 +119,27 @@ struct PodRow: View {
                 phaseIcon
                     .frame(width: 18)
 
-                Text(pod.name)
+                Text(verbatim: ResourceNameText.wrappable(pod.name))
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
+                    .resourceName(pod.name)
+                    .layoutPriority(1)
 
-                if showNamespace { NamespaceBadge(name: pod.namespace) }
-
-                Spacer()
+                Spacer(minLength: 4)
 
                 phaseBadge
+                    .fixedSize()
 
                 Text(pod.age)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
+                    .fixedSize()
             }
 
-            // Row 2: metrics chips (only for running pods with metrics)
+            // Row 2: namespace (all-namespaces view), then metrics chips for
+            // running pods. The namespace sits here rather than beside the
+            // name, where the two squeezed each other to "bro…kjh k8s…".
+            HStack(spacing: 8) {
+            if showNamespace { NamespaceBadge(name: pod.namespace).fixedSize() }
             if let m = metrics, pod.phase.lowercased() == "running" {
                 // Degrade predictably in the 280pt column: drop the R/L
                 // badges before anything can crush or wrap.
@@ -147,18 +152,19 @@ struct PodRow: View {
                                     requestPct: m.memPercent(pod: pod),
                                     limitPct: m.memLimitPercent(pod: pod))
                         Spacer(minLength: 8)
-                        podInfoChips
+                        podInfoChips.fixedSize()
                     }
                     HStack(spacing: 10) {
                         compactChip(icon: "cpu", color: Theme.cpu, usage: m.totalCPU)
                         compactChip(icon: "memorychip", color: Theme.memory, usage: m.totalMemory)
                         Spacer(minLength: 8)
-                        podInfoChips
+                        podInfoChips.fixedSize()
                     }
                 }
             } else {
                 // No metrics — still show ready/restarts/containers
-                podInfoChips
+                podInfoChips.fixedSize()
+            }
             }
         }
         .padding(.vertical, 4)
@@ -191,7 +197,7 @@ struct PodRow: View {
                     Image(systemName: "shippingbox")
                         .font(.system(size: 9))
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
             }
         }
         .font(.system(size: 10.5, design: .monospaced))

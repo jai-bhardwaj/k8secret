@@ -44,7 +44,7 @@ struct SecretDetailView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading secret data...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -65,11 +65,13 @@ struct SecretDetailView: View {
             ) { value in
                 state.stageEdit(key: kv.key, value: value)
             }
+                .tooltipHost()
         }
         .sheet(isPresented: $state.isAddingKey) {
             AddKeySheet { key, value in
                 state.stageAdd(key: key, value: value)
             }
+                .tooltipHost()
         }
     }
 
@@ -105,8 +107,7 @@ struct SecretDetailView: View {
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .fullName()
                 // The prototype's meta line: keys · type · age · rv.
                 Text(metaLine)
                     .font(.system(size: 11.5))
@@ -123,7 +124,8 @@ struct SecretDetailView: View {
                 .padding(.bottom, 2)
 
             if tab == .yaml, let secret = state.selectedSecret {
-                ResourceYAMLView(type: .secrets, namespace: secret.namespace, name: secret.name)
+                ResourceYAMLView(type: .secrets, namespace: secret.namespace, name: secret.name,
+                                 onEdit: { state.showYAMLEditor = true })
             } else {
             // Change summary bar
             if state.hasChanges {
@@ -168,24 +170,6 @@ struct SecretDetailView: View {
                     ContentUnavailableView.search(text: state.kvSearch)
                 }
             }
-            // Floating add button — bottom right
-            .overlay(alignment: .bottomTrailing) {
-                Button {
-                    state.isAddingKey = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0x231646))
-                        .frame(width: 48, height: 48)
-                        .background(.white, in: Circle())
-                        .shadow(color: .black.opacity(0.32), radius: 9, y: 4)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("n", modifiers: [.command, .option])
-                .help("Add Key (⌥⌘N)")
-                .accessibilityLabel("Add Key (⌥⌘N)")
-                .padding(20)
-            }
             }
         }
         .navigationTitle(state.selectedSecret?.name ?? "")
@@ -195,9 +179,11 @@ struct SecretDetailView: View {
                 pairs: exportPairs,
                 stagedNote: stagedNote
             )
+                .tooltipHost()
         }
         .sheet(isPresented: $state.showBulkImport) {
             BulkImportSheet()
+                .tooltipHost()
         }
     }
 
@@ -205,23 +191,24 @@ struct SecretDetailView: View {
     private var kvSearchField: some View {
         @Bindable var state = state
         Image(systemName: "magnifyingglass")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.text2)
         TextField("Search keys & values...", text: $state.kvSearch)
             .textFieldStyle(.plain)
             .font(.system(size: 12.5, design: .monospaced))
+            .onExitCommand { state.kvSearch = "" }   // Esc clears, as in list filters
         if !state.kvSearch.isEmpty {
             Button {
                 state.kvSearch = ""
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Clear search")
 
             Text(verbatim: "\(state.displayedKVs.count) result\(state.displayedKVs.count == 1 ? "" : "s")")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
                 .lineLimit(1)
         }
     }
@@ -229,23 +216,25 @@ struct SecretDetailView: View {
     @ViewBuilder
     private var kvActions: some View {
         // Whole-secret actions, in the pane they act on — the titlebar
-        // belongs to scope and search alone.
+        // belongs to scope and search alone. Add Key lives here rather than
+        // floating over the last row, where it hid that row's actions.
+        Button { state.isAddingKey = true } label: {
+            Label("Add Key", systemImage: "plus")
+        }
+        .buttonStyle(Theme.SoftPill())
+        .keyboardShortcut("n", modifiers: [.command, .option])
+        .tip("Add a key (⌥⌘N)")
         Button { state.showBulkImport = true } label: {
             Label("Import", systemImage: "square.and.arrow.down")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Bulk-import keys from a .env file")
+        .tip("Paste keys from a .env or JSON file to stage them")
         Button { state.secretExportOpen = true } label: {
             Label("Export .env", systemImage: "square.and.arrow.up")
         }
         .buttonStyle(Theme.SoftPill())
         .disabled(state.secretData.isEmpty && state.additions.isEmpty)
-        .help("Export every key as a .env file")
-        Button { state.showYAMLEditor = true } label: {
-            Label("YAML", systemImage: "doc.text")
-        }
-        .buttonStyle(Theme.SoftPill())
-        .help("Edit raw YAML")
+        .tip("Export every key as a .env file")
     }
 
     private var metaLine: String {
@@ -317,11 +306,10 @@ struct SecretDetailView: View {
 
     @ViewBuilder
     private var changeActions: some View {
-        Button("Discard") {
-            state.discardChanges()
+        Button("Discard…") {
+            state.requestDiscardChanges()
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(Theme.SoftPill())
 
         Button {
             state.requestSaveChanges()
@@ -329,16 +317,16 @@ struct SecretDetailView: View {
             if state.saving {
                 HStack(spacing: 5) {
                     ProgressView().controlSize(.small)
-                    Text("Saving…")
+                    Text("Applying…")
                 }
             } else {
-                Text("Save All")
+                Text("Apply…")
             }
         }
         .buttonStyle(Theme.PrimaryPill())
         .controlSize(.small)
         .disabled(state.saving)
-        .animation(.easeOut(duration: 0.15), value: state.saving)
+        .motion(Motion.stateChange, value: state.saving)
     }
 
     private func badge(_ text: String, color: Color) -> some View {
@@ -365,6 +353,10 @@ struct KVRow: View {
     /// rebuilt (different secret, namespace or context).
     @State private var isRevealed = false
 
+    /// A revealed value hides itself again after this long, so a value left
+    /// open doesn't stay on screen for the next screen share.
+    static let revealDuration: Duration = .seconds(30)
+
     /// Fixed-width mask so the dots don't leak the length of the secret.
     /// Start and end visible, a *fixed* six dots between — enough to recognise
     /// which credential this is ("sk_l…dK2m") without revealing it, and the
@@ -381,12 +373,12 @@ struct KVRow: View {
             HStack(spacing: 8) {
                 statusIcon
 
-                Text(kv.key)
+                // Keys follow the name rule: two lines, then a middle cut,
+                // the full key in the tooltip.
+                Text(verbatim: ResourceNameText.wrappable(kv.key))
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(keyColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
+                    .resourceName(kv.key)
             }
             .frame(width: 190, alignment: .leading)
 
@@ -399,7 +391,7 @@ struct KVRow: View {
                     Image(systemName: isRevealed ? "eye.slash" : "eye")
                 }
                 .buttonStyle(IconButtonStyle())
-                .help(isRevealed ? "Hide value" : "Reveal value")
+                .tip(isRevealed ? "Hide value" : "Reveal value (hides again after 30 s)")
                 .accessibilityLabel(isRevealed ? "Hide value for \(kv.key)" : "Reveal value for \(kv.key)")
 
                 Button {
@@ -411,7 +403,7 @@ struct KVRow: View {
                         .foregroundStyle(showCopied ? Theme.ok : Theme.text3)
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Copy value (hidden from clipboard history, cleared after \(Int(SecretPasteboard.clearAfter))s)")
+                .tip("Copy value (hidden from clipboard history, cleared after \(Int(SecretPasteboard.clearAfter))s)")
                 .accessibilityLabel("Copy value for \(kv.key)")
                 .disabled(kv.status == .deleted)
 
@@ -422,7 +414,7 @@ struct KVRow: View {
         .padding(.vertical, 9)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .onHover { isHovered = $0 }
-        .animation(.easeInOut(duration: 0.15), value: isHovered)
+        .motion(Motion.stateChange, value: isHovered)
     }
 
     /// Masked until explicitly revealed, so screen shares, screenshots and
@@ -433,29 +425,37 @@ struct KVRow: View {
                 if isRevealed {
                     Text(kv.value)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(kv.status == .deleted ? Color.secondary : Color.primary.opacity(0.7))
+                        .foregroundStyle(kv.status == .deleted ? Theme.text3 : Theme.text2)
                         .strikethrough(kv.status == .deleted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        // Revealed only: two lines, the whole value on hover
+                        // and in the editor.
+                        .resourceName(kv.value)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Text(Self.mask(kv.value))
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .strikethrough(kv.status == .deleted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityLabel("Value hidden for \(kv.key)")
-                        .onTapGesture { isRevealed = true }
                 }
             }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+        // Only the eye button reveals. A click on a masked value does
+        // nothing, since the editor would show it in plain text; once it is
+        // revealed, a click opens the editor (so does the pencil button).
         .onTapGesture {
-            if kv.status != .deleted {
+            if isRevealed, kv.status != .deleted {
                 state.editingKey = K8sKeyValue(id: kv.key, key: kv.key, value: kv.value)
             }
+        }
+        .task(id: isRevealed) {
+            guard isRevealed else { return }
+            try? await Task.sleep(for: Self.revealDuration)
+            if !Task.isCancelled { isRevealed = false }
         }
     }
 
@@ -476,7 +476,7 @@ struct KVRow: View {
                 .font(.system(size: 14))
         case .none:
             Image(systemName: "key.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
                 .font(.system(size: 12))
         }
     }
@@ -510,7 +510,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Undo delete")
+                .tip("Undo delete")
                 .accessibilityLabel("Undo delete")
             } else {
                 Button {
@@ -520,7 +520,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Edit value")
+                .tip("Edit value")
                 .accessibilityLabel("Edit value")
 
                 Button {
@@ -531,7 +531,7 @@ struct KVRow: View {
                         .foregroundStyle(Theme.bad)
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Delete key")
+                .tip("Delete key")
                 .accessibilityLabel("Delete key")
             }
 
@@ -543,7 +543,7 @@ struct KVRow: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help("Undo change")
+                .tip("Undo change")
                 .accessibilityLabel("Undo change")
             }
         }
@@ -553,6 +553,7 @@ struct KVRow: View {
 // MARK: - Edit Sheet
 
 struct EditSheet: View {
+    @Environment(AppState.self) private var state
     let key: String
     let initialValue: String
     let isNew: Bool
@@ -576,7 +577,7 @@ struct EditSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("KEY")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                 Text(key)
                     .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(Color.accentColor)
@@ -587,11 +588,11 @@ struct EditSheet: View {
                 HStack {
                     Text("VALUE")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                     Spacer()
                     Text(verbatim: "\(value.count) chars")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.text3)
                 }
                 TextEditor(text: $value)
                     .font(.system(size: 12.5, design: .monospaced))
@@ -613,6 +614,7 @@ struct EditSheet: View {
                 Button("Cancel") {
                     if value != initialValue { confirmingDiscard = true } else { dismiss() }
                 }
+                    .buttonStyle(Theme.SoftPill())
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     onSave(value)
@@ -625,6 +627,9 @@ struct EditSheet: View {
         }
         .padding(24)
         .frame(width: 580)
+        // Sheets wear the window's canvas like every other panel, not the
+        // system's grey.
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
         .onAppear {
             value = initialValue
             isFocused = true
@@ -669,7 +674,7 @@ struct AddKeySheet: View {
                 HStack {
                     Text("KEY")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                     Spacer()
                     if isDuplicate {
                         Label("Key already exists", systemImage: "exclamationmark.triangle.fill")
@@ -692,12 +697,12 @@ struct AddKeySheet: View {
                 HStack {
                     Text("VALUE")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                     Spacer()
                     if !value.isEmpty {
                         Text(verbatim: "\(value.count) chars")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                     }
                 }
                 TextEditor(text: $value)
@@ -714,6 +719,7 @@ struct AddKeySheet: View {
                 Button("Cancel") {
                     if !key.isEmpty || !value.isEmpty { confirmingDiscard = true } else { dismiss() }
                 }
+                    .buttonStyle(Theme.SoftPill())
                     .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     onAdd(trimmedKey, value)
@@ -726,6 +732,9 @@ struct AddKeySheet: View {
         }
         .padding(24)
         .frame(width: 580)
+        // Sheets wear the window's canvas like every other panel, not the
+        // system's grey.
+        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
         .onAppear { keyFieldFocused = true }
         .alert("Discard this new key?", isPresented: $confirmingDiscard) {
             Button("Keep Editing", role: .cancel) {}

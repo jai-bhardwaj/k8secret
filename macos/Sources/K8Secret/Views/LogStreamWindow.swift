@@ -74,13 +74,23 @@ struct LogStreamWindow: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                 TextField("Search logs...", text: Binding(
                     get: { state.search },
                     set: { state.search = $0 }
                 ))
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
+                .focused($searchFocused)
+                // Esc clears; ⌘F jumps here — same as the lists' filters.
+                .onExitCommand { state.search = "" }
+                .background {
+                    Button("Search") { searchFocused = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
 
                 if !state.search.isEmpty {
                     Button {
@@ -88,7 +98,7 @@ struct LogStreamWindow: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                     }
                     .buttonStyle(.plain)
                 }
@@ -109,23 +119,26 @@ struct LogStreamWindow: View {
             } label: {
                 Image(systemName: "text.word.spacing")
                     .font(.system(size: 12))
-                    .foregroundStyle(state.wrapLines ? .primary : .tertiary)
+                    .foregroundStyle(state.wrapLines ? Theme.text : Theme.text3)
             }
             .buttonStyle(.plain)
-            .help(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
+            .tip(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
+            .accessibilityLabel(state.wrapLines ? "Disable line wrap" : "Enable line wrap")
 
             // Jump to bottom
-            if let lastID = state.filteredLines.last?.id, !visibleIDs.contains(lastID) {
+            // Shown once you scroll up, which pauses following; it scrolls
+            // back down and resumes following new lines.
+            if !followTail {
                 Button {
-                    scrollProxy?.scrollTo(lastID, anchor: .bottomLeading)
+                    jumpToken += 1
                 } label: {
                     Image(systemName: "arrow.down.to.line")
                         .font(.system(size: 12))
                         .foregroundStyle(accent)
                 }
                 .buttonStyle(.plain)
-                .help("Jump to bottom")
-                .accessibilityLabel("Jump to bottom")
+                .tip("Jump to bottom and follow new lines")
+                .accessibilityLabel("Jump to bottom and follow new lines")
             }
 
             Divider().frame(height: 16)
@@ -136,15 +149,14 @@ struct LogStreamWindow: View {
                     let ts = line.timestamp.map { "\($0) " } ?? ""
                     return "\(ts)\(line.text)"
                 }.joined(separator: "\n")
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                SecretPasteboard.copyPlain(text)
                 copyToast = "Copied \(state.filteredLines.count) lines"
             } label: {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 12))
             }
             .buttonStyle(.plain)
-            .help("Copy all visible logs")
+            .tip("Copy all visible logs")
             .accessibilityLabel("Copy all visible logs")
 
             // Clear
@@ -155,7 +167,7 @@ struct LogStreamWindow: View {
                     .font(.system(size: 12))
             }
             .buttonStyle(.plain)
-            .help("Clear logs")
+            .tip("Clear logs")
             .accessibilityLabel("Clear logs")
 
             // Stream toggle
@@ -171,7 +183,8 @@ struct LogStreamWindow: View {
                     .foregroundStyle(state.isStreaming ? Theme.warn : Theme.ok)
             }
             .buttonStyle(.plain)
-            .help(state.isStreaming ? "Pause stream" : "Resume stream")
+            .tip(state.isStreaming ? "Pause stream" : "Resume stream")
+            .accessibilityLabel(state.isStreaming ? "Pause stream" : "Resume stream")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -213,30 +226,30 @@ struct LogStreamWindow: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(isActive ? .primary : .secondary)
+                .foregroundStyle(isActive ? Theme.text : Theme.text2)
             }
         }
     }
 
     // MARK: - Log content
 
-    @State private var scrollProxy: ScrollViewProxy?
-    @State private var visibleIDs: Set<Int> = []
     @State private var copyToast: String?
+    @FocusState private var searchFocused: Bool
 
-    @State private var autoScroll = true
+    /// True while the view sticks to the newest line. Scrolling up turns it
+    /// off; scrolling back to the end or Jump to bottom turns it on again.
+    @State private var followTail = true
+    @State private var jumpToken = 0
 
     private var logContent: some View {
         SelectableLogView(
             lines: state.filteredLines,
             search: state.search,
             wrapLines: state.wrapLines,
-            autoScroll: $autoScroll
+            follow: $followTail,
+            jumpToken: jumpToken
         )
         .background(Color.black.opacity(0.3))
-        .onChange(of: state.filteredLines.count) { _, _ in
-            autoScroll = true
-        }
     }
 
     // MARK: - Status bar
@@ -257,12 +270,12 @@ struct LogStreamWindow: View {
             // Line count
             Text(verbatim: "\(state.filteredLines.count) lines")
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
 
             if state.filteredLines.count != state.lines.count {
                 Text(verbatim: "(\(state.lines.count) total)")
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
             }
 
             // The buffer is capped, so say when history has scrolled out of it
@@ -270,8 +283,8 @@ struct LogStreamWindow: View {
             if state.droppedLines > 0 {
                 Text("· \(state.droppedLines) earlier lines dropped")
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .help("The log buffer holds the most recent lines only. Older output is no longer in memory.")
+                    .foregroundStyle(Theme.text3)
+                    .tip("The log buffer holds the most recent lines only. Older output is no longer in memory.")
                     .accessibilityLabel("\(state.droppedLines) earlier lines dropped from the buffer")
             }
 
@@ -293,11 +306,11 @@ struct LogStreamWindow: View {
             // Pod info
             Text("\(logID.namespace)/\(logID.pod)")
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
 
             Text(logID.container)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
         }
         .padding(.horizontal, 12)
         .frame(height: 24)
@@ -311,11 +324,16 @@ struct SelectableLogView: NSViewRepresentable {
     let lines: [LogStreamState.LogLine]
     let search: String
     let wrapLines: Bool
-    @Binding var autoScroll: Bool
+    @Binding var follow: Bool
+    let jumpToken: Int
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        let textView = NSTextView()
+        // AppKit's own factory sets the text view up to grow with its text
+        // (vertically resizable, width-tracking, unbounded max size). A bare
+        // NSTextView() kept its first frame, so the scroll range stayed a few
+        // lines tall and "scroll to end" landed near the top.
+        let scrollView = NSTextView.scrollableTextView()
+        let textView = scrollView.documentView as! NSTextView
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -334,14 +352,17 @@ struct SelectableLogView: NSViewRepresentable {
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             textView.isHorizontallyResizable = true
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
 
-        scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = !wrapLines
         scrollView.drawsBackground = false
 
         context.coordinator.textView = textView
+        context.coordinator.observe(scrollView) { atEnd in
+            if follow != atEnd { follow = atEnd }
+        }
 
         return scrollView
     }
@@ -358,6 +379,7 @@ struct SelectableLogView: NSViewRepresentable {
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             textView.isHorizontallyResizable = true
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             scrollView.hasHorizontalScroller = true
         }
 
@@ -369,11 +391,13 @@ struct SelectableLogView: NSViewRepresentable {
             context.coordinator.lastLineCount = newCount
             context.coordinator.lastSearch = search
 
-            if autoScroll {
-                DispatchQueue.main.async {
-                    textView.scrollToEndOfDocument(nil)
-                }
-            }
+            if follow { context.coordinator.scrollToEnd() }
+        }
+
+        if jumpToken != context.coordinator.lastJumpToken {
+            context.coordinator.lastJumpToken = jumpToken
+            context.coordinator.scrollToEnd()
+            if !follow { DispatchQueue.main.async { follow = true } }
         }
     }
 
@@ -381,10 +405,53 @@ struct SelectableLogView: NSViewRepresentable {
         Coordinator()
     }
 
-    class Coordinator {
+    final class Coordinator {
         var textView: NSTextView?
         var lastLineCount = 0
         var lastSearch = ""
+        var lastJumpToken = 0
+        private weak var scrollView: NSScrollView?
+        private var onUserScroll: ((Bool) -> Void)?
+        private var scrollingProgrammatically = false
+        private var token: NSObjectProtocol?
+
+        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
+        /// Watches the clip view so a scroll by the user decides whether the
+        /// view keeps following: away from the end pauses, back to it resumes.
+        func observe(_ scrollView: NSScrollView, onUserScroll: @escaping (Bool) -> Void) {
+            self.scrollView = scrollView
+            self.onUserScroll = onUserScroll
+            // Live-scroll notifications come only from the user (trackpad,
+            // wheel, scroller), never from new text arriving or from our own
+            // scroll to the end, so appending lines can't pause following.
+            token = NotificationCenter.default.addObserver(
+                forName: NSScrollView.didLiveScrollNotification, object: scrollView, queue: nil
+            ) { [weak self] _ in
+                guard let self, !self.scrollingProgrammatically else { return }
+                let atEnd = self.isAtEnd
+                DispatchQueue.main.async { self.onUserScroll?(atEnd) }
+            }
+        }
+
+        var isAtEnd: Bool {
+            guard let scrollView, let doc = scrollView.documentView else { return true }
+            let visible = scrollView.contentView.bounds
+            return visible.maxY >= doc.frame.height - 24
+        }
+
+        func scrollToEnd() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let textView = self.textView else { return }
+                self.scrollingProgrammatically = true
+                if let container = textView.textContainer {
+                    textView.layoutManager?.ensureLayout(for: container)
+                }
+                let end = (textView.string as NSString).length
+                textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+                self.scrollingProgrammatically = false
+            }
+        }
     }
 
     private func buildAttributedString() -> NSMutableAttributedString {

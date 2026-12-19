@@ -54,7 +54,7 @@ struct BulkImportSheet: View {
 
                 Text(mode == .merge ? "Add/overwrite existing keys" : "Replace all keys")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
 
             // Input
@@ -62,12 +62,12 @@ struct BulkImportSheet: View {
                 HStack {
                     Text("PASTE DATA")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                     Spacer()
                     if !input.isEmpty {
                         Text(verbatim: "\(input.components(separatedBy: "\n").count) lines")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.text3)
                     }
                 }
                 TextEditor(text: $input)
@@ -92,7 +92,7 @@ struct BulkImportSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "PREVIEW (\(parsedPairs.count) keys)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
 
                     ScrollView {
                         LazyVStack(spacing: 2) {
@@ -105,7 +105,7 @@ struct BulkImportSheet: View {
                                         .truncationMode(.tail)
                                         .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
                                     Text("=")
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(Theme.text3)
                                     Text(value.prefix(80) + (value.count > 80 ? "..." : ""))
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.primary)
@@ -182,63 +182,3 @@ struct BulkImportSheet: View {
 }
 
 // MARK: - Export Sheet
-
-struct ExportSheet: View {
-    @Environment(AppState.self) private var state
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var format: ExportFormat = .env
-
-    enum ExportFormat: String, CaseIterable {
-        case env = ".env"
-        case json = "JSON"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Image(systemName: "square.and.arrow.up")
-                    .foregroundStyle(Theme.ok)
-                Text("Export")
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                Spacer()
-            }
-
-            Picker("Format", selection: $format) {
-                ForEach(ExportFormat.allCases, id: \.self) { f in
-                    Text(f.rawValue).tag(f)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 200)
-
-            let content = format == .env ? state.exportAsEnv() : state.exportAsJSON()
-
-            ScrollView {
-                Text(content)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
-            .frame(maxHeight: 300)
-            .background(Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
-
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Copy to Clipboard") {
-                    // This is a full secret export — keep it out of clipboard history.
-                    SecretPasteboard.copySecret(content)
-                    state.showToast("Copied — clipboard clears in \(Int(SecretPasteboard.clearAfter))s")
-                    dismiss()
-                }
-                .buttonStyle(Theme.PrimaryPill())
-            }
-        }
-        .padding(24)
-        .frame(width: 600)
-        .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
-    }
-}

@@ -153,8 +153,20 @@ struct K8sPod: Identifiable, Hashable {
     let containers: [ContainerInfo]
     let ownerKind: String
     let ownerName: String
+    /// When a container in the pod last stopped (its `lastState.terminated`
+    /// finish time), so a restart count from months ago isn't read as a
+    /// problem today. Nil when no container has restarted.
+    var lastRestartAt: Date? = nil
 
     var ready: String { "\(readyCount)/\(totalCount)" }
+
+    /// Restarted more than a few times *and* recently: worth a look even if
+    /// it is running now. A lifetime count alone flagged healthy system pods
+    /// whose last restart was weeks ago.
+    func restartsRecently(now: Date = Date(), within: TimeInterval = 3600) -> Bool {
+        guard restarts > 5, let last = lastRestartAt else { return false }
+        return now.timeIntervalSince(last) < within
+    }
     var age: String { formatAge(createdAt) }
 
     var statusColor: String {
@@ -950,6 +962,7 @@ actor K8sClient {
         var containers: [ContainerInfo] = []
         var readyCount = 0
         var totalRestarts = 0
+        var lastRestartAt: Date?
 
         for cs in containerStatuses {
             let cName = cs["name"] as? String ?? ""
@@ -957,6 +970,12 @@ actor K8sClient {
             let restarts = cs["restartCount"] as? Int ?? 0
             if ready { readyCount += 1 }
             totalRestarts += restarts
+            if let last = cs["lastState"] as? [String: Any],
+               let t = last["terminated"] as? [String: Any],
+               let finished = t["finishedAt"] as? String {
+                let at = parseDateStatic(finished)
+                if lastRestartAt.map({ at > $0 }) ?? true { lastRestartAt = at }
+            }
 
             let image = cs["image"] as? String ?? ""
             var state = "unknown"
@@ -1005,7 +1024,8 @@ actor K8sClient {
             podIP: podIP, hostIP: hostIP,
             createdAt: parseDateStatic(meta["creationTimestamp"] as? String),
             labels: labels, containers: containers,
-            ownerKind: ownerKind, ownerName: ownerName
+            ownerKind: ownerKind, ownerName: ownerName,
+            lastRestartAt: lastRestartAt
         )
     }
 

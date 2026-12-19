@@ -45,7 +45,7 @@ struct SettingsView: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .help(tint.label)
+                        .tip(tint.label)
                         .accessibilityLabel("\(tint.label)\(state.clusterTint == tint ? ", selected" : "")")
                     }
                 }
@@ -114,13 +114,21 @@ struct SettingsView: View {
                 Button("Done") { state.settingsOpen = false }
                     .buttonStyle(Theme.PrimaryPill())
                     .keyboardShortcut(.defaultAction)
+                    // Esc closes Settings too, like every other panel.
+                    .background {
+                        Button("") { state.settingsOpen = false }
+                            .keyboardShortcut(.cancelAction)
+                            .opacity(0)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
             }
         }
         .padding(26)
         .frame(maxWidth: 460)
         .fixedSize(horizontal: false, vertical: true)
         .popGlass(radius: 22)
-        .sheet(isPresented: $showFeedback) { FeedbackSheet() }
+        .sheet(isPresented: $showFeedback) { FeedbackSheet().tooltipHost() }
     }
 
     /// Applied at launch too, from K8SecretApp.
@@ -161,7 +169,7 @@ struct FeedbackSheet: View {
             Text("Send feedback").font(.system(size: 13, weight: .semibold))
             Text("What's broken, confusing, or missing? This opens a GitHub issue with your text prefilled.")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.text2)
 
             TextEditor(text: $message)
                 .font(.system(size: 12.5))
@@ -173,7 +181,7 @@ struct FeedbackSheet: View {
                     Text("Include diagnostics")
                     Text("App version, macOS version, context count. Never secret values, kubeconfig contents, or cluster names.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                 }
             }
 

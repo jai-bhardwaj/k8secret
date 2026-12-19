@@ -65,7 +65,7 @@ let tourSteps: [TourStep] = [
              body: "Values are masked until you ask for them, and nothing leaves the window without you saying so."),
     TourStep(spot: .clusterSwitcher,
              title: "Every window is one cluster",
-             body: "This is the switcher, opened from the status bar. Pick a cluster to move this window, or ⌘N to open another cluster in a window of its own.",
+             body: "This is the cluster switcher (⌃⌘K, or the cluster pill in the toolbar). Pick a cluster to move this window, or ⌘N to open another cluster in a window of its own.",
              opensClusterSwitcher: true),
 ]
 
@@ -150,6 +150,15 @@ struct GuidedTourView: View {
 
                 card(current)
                     .offset(x: cardOrigin.x, y: cardOrigin.y)
+
+                // Esc ends the tour from anywhere. `onExitCommand` alone only
+                // heard it while the tour itself had keyboard focus, which it
+                // usually didn't, so Esc did nothing.
+                Button("End tour") { finish() }
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
         }
         .animation(Self.travel, value: spot)
@@ -170,6 +179,9 @@ struct GuidedTourView: View {
         .onChange(of: step, initial: true) { _, _ in
             let switcher = current?.opensClusterSwitcher ?? false
             let namespaces = current?.opensNamespaceMenu ?? false
+            // The tour says "the cluster pill in the toolbar", so the switcher
+            // opens there, not above the status bar.
+            if switcher { state.clusterSwitcherFromToolbar = true }
             if state.clusterSwitcherOpen != switcher { state.clusterSwitcherOpen = switcher }
             if state.namespaceMenuOpen != namespaces { state.namespaceMenuOpen = namespaces }
         }
@@ -256,7 +268,9 @@ struct GuidedTourView: View {
         let x = min(max(pad, rect.midX - Self.cardWidth / 2), max(pad, size.width - Self.cardWidth - pad))
         let below = rect.maxY + gap
         let y = below + height <= size.height - pad ? below : max(pad, rect.minY - gap - height)
-        return CGPoint(x: x, y: y)
+        // At the smallest window sizes neither side may fit; keep the card
+        // inside the window rather than half off its bottom edge.
+        return CGPoint(x: x, y: min(y, max(pad, size.height - height - pad)))
     }
 
     private func advance(_ delta: Int) {

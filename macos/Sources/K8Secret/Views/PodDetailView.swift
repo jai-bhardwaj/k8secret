@@ -120,15 +120,14 @@ struct PodDetailView: View {
             Text(pod.name)
                 .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                 .kerning(-0.2)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .fullName()
 
             HStack(spacing: 12) {
                 phaseBadge(pod)
 
                 Label(pod.ready + " ready", systemImage: "checkmark.circle")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
 
                 if pod.restarts > 0 {
@@ -140,7 +139,7 @@ struct PodDetailView: View {
 
                 Label(pod.age, systemImage: "clock")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .fixedSize()
             }
         }
@@ -154,10 +153,10 @@ struct PodDetailView: View {
         Button {
             Task { await state.refreshCurrentResource() }
         } label: {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            Image(systemName: "arrow.clockwise")
         }
         .buttonStyle(Theme.SoftPill())
-        .help("Refresh")
+        .tip("Refresh (⌘R)")
         Button("Delete") {
             state.confirm(
                 title: "Delete \(pod.name)?",
@@ -166,7 +165,7 @@ struct PodDetailView: View {
             ) { await state.deletePod(pod) }
         }
             .buttonStyle(Theme.DangerPill())
-            .help("Delete pod")
+            .tip("Delete pod")
     }
 
     /// Opens `kubectl exec -it` in Terminal (#9). With several containers the
@@ -196,7 +195,7 @@ struct PodDetailView: View {
         }
         .buttonStyle(Theme.SoftPill())
         .disabled(!running)
-        .help(running ? "Open a shell in this pod, in Terminal" : "Only a running pod has a shell to open")
+        .tip(running ? "Open a shell in this pod, in Terminal" : "Only a running pod has a shell to open")
         .accessibilityLabel("Open a shell in \(pod.name)")
     }
 
@@ -294,7 +293,7 @@ struct PodDetailView: View {
                     .truncationMode(.tail)
                 Text(container.image)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .lineLimit(1)
             }
 
@@ -424,6 +423,7 @@ struct PodDetailView: View {
             TextField("Filter…", text: $logFilter)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
+                .onExitCommand { logFilter = "" }   // Esc clears, as in list filters
                 .frame(width: 130)
         }
         .padding(.horizontal, 8)
@@ -453,15 +453,14 @@ struct PodDetailView: View {
         .buttonStyle(Theme.SoftPill())
 
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(state.podLogs, forType: .string)
+            SecretPasteboard.copyPlain(state.podLogs)
             state.showToast("Logs copied")
         } label: {
             Image(systemName: "doc.on.doc")
         }
         .buttonStyle(IconButtonStyle())
         .disabled(state.podLogs.isEmpty)
-        .help("Copy all logs")
+        .tip("Copy all logs")
     }
 
     /// The prototype's `.logstream`: fills the pane, 11.5pt mono at a 1.75

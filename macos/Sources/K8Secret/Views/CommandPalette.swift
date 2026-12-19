@@ -92,8 +92,8 @@ struct CommandPaletteView: View {
             })
         }
         for ctx in state.availableContexts where ctx != state.context {
-            consider(ctx, Item(id: "ctx/\(ctx)", icon: "arrow.triangle.2.circlepath",
-                               title: "Switch context → \(ctx)", subtitle: "") { s in
+            consider(ctx, Item(id: "ctx/\(ctx)", icon: "arrow.left.arrow.right",
+                               title: "Switch cluster → \(ctx)", subtitle: "") { s in
                 await s.switchContext(ctx)
             })
         }
@@ -133,7 +133,7 @@ struct CommandPaletteView: View {
 
             if items.isEmpty {
                 Text("No matches.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
                     .padding(20)
             } else {
                 ScrollView {
@@ -165,16 +165,14 @@ struct CommandPaletteView: View {
             Image(systemName: item.icon)
                 .font(.system(size: 13))
                 .frame(width: 20)
-                .foregroundStyle(isHighlighted ? accent : Color.secondary)
-            Text(item.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .foregroundStyle(isHighlighted ? accent : Theme.text2)
+            Text(verbatim: ResourceNameText.wrappable(item.title))
+                .resourceName(item.title)
             Spacer()
             if !item.subtitle.isEmpty {
                 Text(item.subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                    .foregroundStyle(Theme.text3)
                     .truncationMode(.middle)
                     .layoutPriority(-1)
             }

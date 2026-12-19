@@ -164,8 +164,11 @@ struct ContentView: View {
                             .onTapGesture { state.clusterSwitcherOpen = false }
                         // Esc closes it even when nothing in it has focus (with
                         // a few clusters there is no search field to hold it).
+                        // Not while the tour has it open: Esc there ends the
+                        // tour, rather than closing the panel under its card.
                         Button("") { state.clusterSwitcherOpen = false }
                             .keyboardShortcut(.cancelAction)
+                            .disabled(state.tourStep != nil)
                             .hidden()
                         if state.clusterSwitcherFromToolbar {
                             // Opened from the toolbar pill or ⌃⌘K: hangs from
@@ -233,7 +236,8 @@ struct ContentView: View {
                         Spacer()
                         HStack {
                             Spacer()
-                            ToastView(message: msg, isError: state.toastIsError)
+                            ToastView(message: msg, isError: state.toastIsError,
+                                      onClose: state.toastIsError ? { state.dismissToast() } : nil)
                                 .padding(.horizontal, 20)
                                 .padding(.bottom, 40)
                         }
@@ -274,13 +278,24 @@ struct ContentView: View {
         // Every accent in this window follows its cluster's canvas.
         .environment(\.clusterAccent, state.clusterTint.accent(scheme))
         .sheet(isPresented: Binding(
-            get: { UpdateChecker.shared.sheetRequested },
-            set: { UpdateChecker.shared.sheetRequested = $0 }
+            get: {
+                let checker = UpdateChecker.shared
+                return UpdateChecker.shouldPresent(
+                    requested: checker.sheetRequested,
+                    target: checker.sheetWindowNumber,
+                    window: hostWindow?.windowNumber,
+                    clusterWindows: ClusterWindowRegistry.numbers)
+            },
+            set: { if !$0 { UpdateChecker.shared.sheetRequested = false } }
         )) {
             UpdateSheetView(checker: UpdateChecker.shared)
                 .environment(state)
+                .tooltipHost()
         }
-        .background(WindowReader { hostWindow = $0 })
+        .background(WindowReader { window in
+            hostWindow = window
+            ClusterWindowRegistry.register(window)
+        })
         .task {
             UITestTour.startIfRequested(state: state)
             // The launch is a first impression, not a per-window tax. Windows
@@ -676,7 +691,7 @@ struct ContentView: View {
             // ⌘\ lives in View › Show/Hide Sidebar: a shortcut on this button
             // stopped working once a narrow window moved it into the toolbar's
             // overflow menu.
-            .help("\(state.sidebarCollapsed ? "Show" : "Hide") sidebar (⌘\\)")
+            .tip("\(state.sidebarCollapsed ? "Show" : "Hide") sidebar (⌘\\)")
             .modifier(LaunchHidden(shown: appVisible))
         }
         // No context pill here: the cluster switcher lives in the status bar
@@ -725,7 +740,7 @@ struct ContentView: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("Jump to any resource or action (⌘K)")
+            .tip("Jump to any resource or action (⌘K)")
             .modifier(LaunchHidden(shown: appVisible))
             .tourSpot(.search)
 
@@ -739,7 +754,7 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Settings (⌘,)")
+            .tip("Settings (⌘,)")
             .modifier(LaunchHidden(shown: appVisible))
         }
     }
@@ -872,7 +887,7 @@ struct ClusterScopeButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Switch cluster (⌃⌘K)")
+        .tip("Switch cluster (⌃⌘K)")
         .accessibilityLabel("Cluster: \(state.context)\(state.looksLikeProduction ? ", production" : "")")
         .accessibilityHint("Opens the cluster switcher")
     }
@@ -913,7 +928,7 @@ struct NamespaceScopeButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("Choose a namespace, or show all of them")
+        .tip("Choose a namespace, or show all of them")
         .accessibilityLabel("Namespace: \(state.namespaceScopeName)")
         .accessibilityHint("Opens the namespace picker")
     }
@@ -956,7 +971,7 @@ struct NamespaceMenuPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("NAMESPACE")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .kerning(0.8)
                     .foregroundStyle(Theme.text3)
                 Spacer()
@@ -1116,18 +1131,17 @@ struct NamespaceMenuPanel: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(accent)
                         .opacity(isCurrent ? 1 : 0)
-                    Text(name)
+                    Text(verbatim: ResourceNameText.wrappable(name))
                         .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                         .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .resourceName(name)
                     Spacer(minLength: 8)
                     if let detail {
                         Text(detail)
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .foregroundStyle(Theme.text3)
-                            .help("Pods running here")
+                            .tip("Pods running here")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1153,6 +1167,7 @@ struct ClusterSwitcherPanel: View {
     /// nil until the rows have been measured; the estimate covers the first
     /// frame so the panel never opens at one size and settles at another.
     @State private var rowsHeight: CGFloat?
+    @FocusState private var panelFocused: Bool
     @FocusState private var searchFocused: Bool
 
     private struct RowsHeight: PreferenceKey {
@@ -1209,7 +1224,7 @@ struct ClusterSwitcherPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("CLUSTER")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .kerning(0.8)
                     .foregroundStyle(Theme.text3)
                 Spacer()
@@ -1268,7 +1283,7 @@ struct ClusterSwitcherPanel: View {
                             ForEach(Array(matches.enumerated()), id: \.element) { index, ctx in
                                 if leadCount > 0, index == 0 || index == leadCount {
                                     Text(index == 0 ? "RECENT" : "ALL CLUSTERS")
-                                        .font(.system(size: 9, weight: .semibold))
+                                        .font(.system(size: 10, weight: .semibold))
                                         .kerning(0.8)
                                         .foregroundStyle(Theme.text3)
                                         .padding(.horizontal, 12)
@@ -1279,7 +1294,7 @@ struct ClusterSwitcherPanel: View {
                                     name: ctx,
                                     tint: tint(for: ctx),
                                     isCurrent: ctx == state.context,
-                                    isHighlighted: searchable && index == highlighted
+                                    isHighlighted: index == highlighted
                                 ) {
                                     pick(ctx)
                                 }
@@ -1302,6 +1317,7 @@ struct ClusterSwitcherPanel: View {
                     .onPreferenceChange(RowsHeight.self) { rowsHeight = $0 }
                     .onAppear {
                         searchFocused = searchable
+                        panelFocused = !searchable
                         // Debug-only, same contract as the tour hooks.
                         if let seeded = ProcessInfo.processInfo.environment["K8SECRET_UITEST_CLUSTERQUERY"] {
                             query = seeded
@@ -1328,8 +1344,14 @@ struct ClusterSwitcherPanel: View {
         .popGlass(radius: 14)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .tourSpot(.clusterSwitcher)
+        // ↑/↓ and Return work with or without the search field (it only
+        // shows past four clusters); before, a short list ignored them.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($panelFocused)
         .onKeyPress(.downArrow) { move(1); return .handled }
         .onKeyPress(.upArrow) { move(-1); return .handled }
+        .onKeyPress(.return) { activate(); return .handled }
         .onExitCommand { state.clusterSwitcherOpen = false }
     }
 
@@ -1374,11 +1396,10 @@ struct ClusterSwitcherPanel: View {
                             .frame(width: 9, height: 9)
                             .shadow(color: tint.color.opacity(0.6), radius: 3)
                     }
-                    Text(name)
+                    Text(verbatim: ResourceNameText.wrappable(name))
                         .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
                         .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .resourceName(name)
                     if tint != nil, AppState.looksLikeProduction(name) {
                         Text("PROD")
                             .font(.system(size: 8.5, weight: .bold))
@@ -1434,15 +1455,27 @@ struct ConfirmDialogView: View {
                 // destructive: a delete, a replace or a scale-to-zero must be
                 // clicked, never fallen into by a stray Return. Escape always
                 // cancels. Non-destructive confirmations keep Return = confirm.
-                Button("Cancel") { state.cancelConfirmation() }
-                    .buttonStyle(Theme.SoftPill())
-                    .keyboardShortcut(action.destructive ? .defaultAction : .cancelAction)
+                // The filled pill marks the button Return presses, as in Apple's
+                // alerts: Cancel when the action is destructive, the action
+                // otherwise. A filled red-text "Delete" beside a plain Cancel
+                // looked like the default while Return in fact cancelled.
+                Group {
+                    if action.destructive {
+                        Button("Cancel") { state.cancelConfirmation() }
+                            .buttonStyle(DangerAwarePill(destructive: false))
+                    } else {
+                        Button("Cancel") { state.cancelConfirmation() }
+                            .buttonStyle(Theme.SoftPill())
+                    }
+                }
+                .keyboardShortcut(action.destructive ? .defaultAction : .cancelAction)
                 Button(action.confirmLabel) {
                     let work = action.action
                     state.confirmAction = nil
                     Task { await work() }
                 }
-                .buttonStyle(DangerAwarePill(destructive: action.destructive))
+                .buttonStyle(action.destructive ? AnyButtonStyle(SoftDangerPill())
+                                                : AnyButtonStyle(DangerAwarePill(destructive: false)))
                 .modifier(DefaultActionIf(enabled: !action.destructive))
             }
             .padding(.top, 8)
@@ -1474,10 +1507,36 @@ struct ConfirmDialogView: View {
         }
     }
 
+    /// The destructive choice when it is not the default: the soft pill,
+    /// speaking in red.
+    struct SoftDangerPill: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .bold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(Theme.bad)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Capsule().fill(Theme.raised))
+                .opacity(isEnabled ? 1 : 0.45)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(Theme.spring, value: configuration.isPressed)
+        }
+    }
+
+    /// Type-erased button style, so one button can take either look.
+    struct AnyButtonStyle: ButtonStyle {
+        private let make: (Configuration) -> AnyView
+        init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+        func makeBody(configuration: Configuration) -> some View { make(configuration) }
+    }
+
     /// White pill; destructive actions keep the white pill but speak in red —
     /// the prototype's dialog grammar.
     struct DangerAwarePill: ButtonStyle {
         let destructive: Bool
+        @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .bold))
@@ -1487,6 +1546,7 @@ struct ConfirmDialogView: View {
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .background(Capsule().fill(.white))
                 .shadow(color: .black.opacity(0.32), radius: 9, y: 4)
+                .opacity(isEnabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(Theme.spring, value: configuration.isPressed)
         }
@@ -1569,6 +1629,8 @@ struct WindowConfigurator: NSViewRepresentable {
 struct ToastView: View {
     let message: String
     let isError: Bool
+    /// Errors carry a close button, since they no longer time out.
+    var onClose: (() -> Void)? = nil
     // Scheme from AppKit's effectiveAppearance, not the environment: both the
     // colorScheme environment and dynamic NSColors misreport inside this
     // transition subtree (observed light in a provably dark window).
@@ -1584,10 +1646,24 @@ struct ToastView: View {
             Text(message)
                 .font(.system(size: 12.5))
                 .lineLimit(3)
-                .padding(.horizontal, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, onClose == nil ? 12 : 4)
                 .padding(.vertical, 10)
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.text(scheme).opacity(0.75))
+                .padding(.trailing, 8)
+                .tip("Close")
+                .accessibilityLabel("Close error")
+            }
         }
-        .frame(maxWidth: 340, alignment: .leading)
+        .frame(maxWidth: 360, alignment: .leading)
         .fixedSize(horizontal: true, vertical: true)
         .background {
             // Glass toast: material + veil, colors scheme-resolved by hand
@@ -1605,6 +1681,7 @@ struct ToastView: View {
                 )
         }
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(isError ? "Error" : "Done"): \(message)")
     }
 }

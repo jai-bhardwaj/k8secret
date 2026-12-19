@@ -9,9 +9,9 @@ struct SecretsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
-                    Text("Choose a namespace from the sidebar to view its secrets.")
+                    Text("Choose a namespace from the Namespace pill in the toolbar to see its secrets.")
                 }
             } else if state.loadingSecrets && state.secrets.isEmpty {
                 // Only take over the view when there is nothing to show yet.
@@ -21,7 +21,7 @@ struct SecretsListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading secrets...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,23 +102,22 @@ struct SecretRow: View {
     /// in the detail pane, not repeated down the list.
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Text(secret.name)
+            // In the all-namespaces view the namespace sits under the name,
+            // as in the other lists. Side by side in this narrow column the
+            // two squeezed each other to "k…ns kube…".
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: ResourceNameText.wrappable(secret.name))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
+                    .resourceName(secret.name)
                 if showNamespace {
-                    // The name comes first, but the namespace keeps enough
-                    // room to be read; a long name can't squeeze it to a
-                    // sliver. The full pair is on hover.
                     NamespaceBadge(name: secret.namespace)
-                        .frame(minWidth: 40, maxWidth: 96, alignment: .leading)
+                        .fixedSize()
                 }
             }
+            .layoutPriority(1)  // the name claims the row width first
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
+            .tip(showNamespace ? "\(secret.namespace)/\(secret.name)" : secret.name)
 
             Text(secret.keyCount > 0 ? "\(secret.keyCount)" : "—")
                 .font(.system(size: 12))

@@ -22,6 +22,26 @@ final class UpdateChecker {
     /// Set from the app menu; the frontmost cluster window presents the
     /// sheet so it can wear that window's canvas tint.
     var sheetRequested = false
+    /// The window that asked, by number. Only that window shows the sheet;
+    /// before, every open cluster window raised its own copy.
+    var sheetWindowNumber: Int?
+
+    /// Asks the front cluster window (or the first one, if the front window
+    /// isn't a cluster window) to show the update sheet.
+    func requestSheet() {
+        sheetWindowNumber = (NSApp.keyWindow ?? NSApp.mainWindow)?.windowNumber
+        sheetRequested = true
+    }
+
+    /// Whether the window with this number should present the sheet.
+    static func shouldPresent(requested: Bool, target: Int?, window: Int?,
+                              clusterWindows: [Int]) -> Bool {
+        guard requested, let window else { return false }
+        if let target, clusterWindows.contains(target) { return target == window }
+        // The request came from a window without a cluster (the launcher):
+        // the first cluster window shows it, once.
+        return clusterWindows.first == window
+    }
     var checking = false
     var downloadProgress: Double = 0
     var downloading = false
@@ -396,5 +416,29 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
         guard totalBytesExpectedToWrite > 0 else { return }
         let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
         onProgress(progress)
+    }
+}
+
+/// The open cluster windows, in the order they opened, by window number.
+/// Lets one window, not all of them, answer an app-wide request.
+@MainActor
+enum ClusterWindowRegistry {
+    private static var windows: [WeakWindow] = []
+
+    private struct WeakWindow { weak var window: NSWindow? }
+
+    static func register(_ window: NSWindow?) {
+        guard let window else { return }
+        windows.removeAll { $0.window == nil }
+        if !windows.contains(where: { $0.window === window }) {
+            windows.append(WeakWindow(window: window))
+        }
+    }
+
+    static var numbers: [Int] {
+        windows.compactMap { w in
+            guard let window = w.window, window.isVisible else { return nil }
+            return window.windowNumber
+        }
     }
 }

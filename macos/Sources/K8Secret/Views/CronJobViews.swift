@@ -51,25 +51,26 @@ struct CronJobRow: View {
                 Circle()
                     .fill(cronJob.suspended ? Theme.warn : (cronJob.lastRunSucceeded ? Theme.ok : Theme.bad))
                     .frame(width: 8, height: 8)
-                Text(cronJob.name)
+                Text(verbatim: ResourceNameText.wrappable(cronJob.name))
                     .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                if showNamespace {
-                    NamespaceBadge(name: cronJob.namespace)
-                }
+                    .resourceName(cronJob.name)
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
-                statusPill
+                statusPill.fixedSize()
                 Text(cronJob.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             HStack(spacing: 6) {
+                // Namespace leads the second line, as in every other list.
+                if showNamespace { NamespaceBadge(name: cronJob.namespace).fixedSize() }
                 MetricChip(icon: "clock", text: cronJob.schedule, hue: nil, truncates: true)
                 Spacer(minLength: 4)
                 Text("last \(cronJob.lastRun)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.text2)
             }
         }
         .padding(.vertical, 3)
@@ -151,11 +152,10 @@ struct CronJobDetailView: View {
             DetailBreadcrumb(type: "cronjobs", namespace: cj.namespace)
                 .padding(.bottom, 2)
             HStack(spacing: 10) {
-                Text(cj.name)
+                Text(verbatim: cj.name)
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                 .kerning(-0.25)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .fullName()
                 if cj.suspended { StatusPill(text: "Suspended", color: Theme.warn) }
             }
         }
@@ -172,7 +172,7 @@ struct CronJobDetailView: View {
         }
         .buttonStyle(Theme.PrimaryPill())
         .disabled(cj.suspended)
-        .help(cj.suspended ? "Resume the schedule before running" : "Start a job outside the schedule")
+        .tip(cj.suspended ? "Resume the schedule before running" : "Start a job outside the schedule")
     }
 
     private func statGrid(_ cj: K8sCronJob) -> some View {
@@ -205,7 +205,7 @@ struct CronJobDetailView: View {
                     Text("RESULT").frame(width: 100, alignment: .leading)
                     Text("DURATION").frame(width: 80, alignment: .leading)
                 }
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .kerning(0.5)
                 .foregroundStyle(Theme.text3)
                 ForEach(Array(runs)) { run in
@@ -240,7 +240,7 @@ struct CronJobDetailView: View {
              ? "Suspended — scheduled runs are skipped until you resume. Anything already running finishes normally."
              : "Run now starts a job outside the schedule; the scheduled runs are unaffected.")
             .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Theme.text3)
     }
 
     private func toggleSuspend(_ cj: K8sCronJob) {

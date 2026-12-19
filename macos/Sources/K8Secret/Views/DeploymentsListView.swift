@@ -9,7 +9,7 @@ struct DeploymentsListView: View {
         Group {
             if state.selectedNamespace == nil && !state.allNamespaces {
                 ContentUnavailableView {
-                    Label("Select a Namespace", systemImage: "sidebar.left")
+                    Label("Select a Namespace", systemImage: "square.stack.3d.up")
                 } description: {
                     Text("Choose a namespace to view its deployments.")
                 }
@@ -21,7 +21,7 @@ struct DeploymentsListView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading deployments...")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -107,18 +107,22 @@ struct DeploymentRow: View {
         // strategy string moved to the detail pane where it belongs.
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(deployment.name)
+                Text(verbatim: ResourceNameText.wrappable(deployment.name))
                     .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                if showNamespace { NamespaceBadge(name: deployment.namespace) }
+                    .resourceName(deployment.name)
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
-                statusPill
+                statusPill.fixedSize()
                 Text(deployment.age)
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             HStack(spacing: 6) {
+                // The namespace leads the data line, as on Pods, so it no
+                // longer squeezes the name to "loc…oner kube-sy…".
+                if showNamespace { NamespaceBadge(name: deployment.namespace).fixedSize() }
                 // The prototype's data line: live CPU + memory, not the image
                 // (that's SPEC's job in the detail pane).
                 if let agg = state.aggregateMetrics(of: deployment) {
@@ -136,9 +140,14 @@ struct DeploymentRow: View {
                 }
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(deployment.readyReplicas == deployment.replicas && deployment.replicas > 0
-                                 ? Theme.ok : (deployment.replicas == 0 ? Color.secondary : Theme.warn))
+                                 ? Theme.ok : (deployment.replicas == 0 ? Theme.text3 : Theme.warn))
             }
-            // Mid-rollout: the prototype's progress minibar under the row.
+        }
+        .padding(.vertical, 3)
+        // Mid-rollout: the prototype's progress minibar, drawn over the row's
+        // bottom edge. As a third line it made a rolling row taller than the
+        // rest, and the list jumped when a rollout began or finished.
+        .overlay(alignment: .bottom) {
             if deployment.status == .updating, deployment.replicas > 0 {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -147,14 +156,13 @@ struct DeploymentRow: View {
                             .frame(width: geo.size.width * CGFloat(deployment.readyReplicas) / CGFloat(deployment.replicas))
                     }
                 }
-                .frame(height: 3)
-                .padding(.top, 2)
+                .frame(height: 2)
+                .offset(y: 4)
                 // The prototype's `transition: width .5s ease` — a poll's step
                 // becomes a move, not a jump.
-                .animation(.easeInOut(duration: 0.5), value: deployment.readyReplicas)
+                .motion(Motion.progress, value: deployment.readyReplicas)
             }
         }
-        .padding(.vertical, 3)
     }
 
     @ViewBuilder
@@ -168,12 +176,4 @@ struct DeploymentRow: View {
         }
     }
 
-    private func shortenImage(_ image: String) -> String {
-        // Show only repo/name:tag, strip registry
-        let parts = image.components(separatedBy: "/")
-        if parts.count > 2 {
-            return parts.suffix(2).joined(separator: "/")
-        }
-        return image
-    }
 }

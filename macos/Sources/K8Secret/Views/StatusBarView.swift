@@ -67,20 +67,20 @@ struct StatusBarView: View {
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .onHover { hoveringCluster = $0 }
-            .help("Switch cluster context")
+            .tip("Switch cluster (⌃⌘K)")
             .font(.system(size: 11))
 
             statusDivider
 
-            Text(state.liveUpdatesInterrupted ? "watch: retrying" : "watch: live")
+            Text(state.liveUpdatesInterrupted ? "Live updates reconnecting…" : "Live updates")
                 .font(.system(size: 11))
-                .foregroundStyle(state.liveUpdatesInterrupted ? Theme.warn : Color.secondary)
+                .foregroundStyle(state.liveUpdatesInterrupted ? Theme.warn : Theme.text2)
 
             if full, let updated = state.lastUpdated {
                 statusDivider
                 Text("refreshed \(formatAge(updated)) ago")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
 
@@ -88,7 +88,7 @@ struct StatusBarView: View {
                 statusDivider
                 Text("K8s \(state.k8sVersion)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.text3)
                     .lineLimit(1)
             }
         }
@@ -107,7 +107,7 @@ struct StatusBarView: View {
 
             Text("v\(AppConstants.version)")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.text3)
                 .monospacedDigit()
         }
     }
@@ -165,28 +165,6 @@ struct StatusBarView: View {
 
     // MARK: - Mini gauge
 
-    private func miniGauge(label: String, percent: Int, detail: String?) -> some View {
-        HStack(spacing: 5) {
-            Text(label)
-                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(.secondary)
-
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(.quaternary)
-                    .frame(width: 40, height: 4)
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(gaugeColor(percent))
-                    .frame(width: 40 * CGFloat(min(percent, 100)) / 100, height: 4)
-            }
-
-            Text(verbatim: "\(percent)%")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(gaugeColor(percent))
-                .frame(width: 28, alignment: .trailing)
-        }
-        .help(detail ?? "\(label): \(percent)%")
-    }
 
     private func gaugeColor(_ percent: Int) -> Color {
         if percent > 85 { return Theme.bad }
@@ -196,22 +174,6 @@ struct StatusBarView: View {
 
     // MARK: - Helpers
 
-    private func statusItem(icon: String, sfSymbol: Bool = true, text: String) -> some View {
-        HStack(spacing: 4) {
-            if sfSymbol {
-                Image(systemName: icon)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("⎈")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Text(text)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-    }
 
     private var statusDivider: some View {
         Rectangle()
@@ -219,8 +181,4 @@ struct StatusBarView: View {
             .frame(width: 1, height: 12)
     }
 
-    private func shortenUser(_ user: String) -> String {
-        if user.count > 20 { return String(user.prefix(18)) + "…" }
-        return user
-    }
 }
