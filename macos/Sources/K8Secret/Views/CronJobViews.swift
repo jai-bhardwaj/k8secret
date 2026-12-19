@@ -56,9 +56,7 @@ struct CronJobRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(cronJob.name)
-                if showNamespace {
-                    NamespaceBadge(name: cronJob.namespace)
-                }
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 statusPill
                 Text(cronJob.age)
@@ -67,6 +65,8 @@ struct CronJobRow: View {
                     .monospacedDigit()
             }
             HStack(spacing: 6) {
+                // Namespace leads the second line, as in every other list.
+                if showNamespace { NamespaceBadge(name: cronJob.namespace).fixedSize() }
                 MetricChip(icon: "clock", text: cronJob.schedule, hue: nil, truncates: true)
                 Spacer(minLength: 4)
                 Text("last \(cronJob.lastRun)")

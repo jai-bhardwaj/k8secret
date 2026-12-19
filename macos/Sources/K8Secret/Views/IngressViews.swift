@@ -52,7 +52,7 @@ struct IngressRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(ingress.name)
-                if showNamespace { NamespaceBadge(name: ingress.namespace) }
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 StatusPill(text: ingress.tls ? "TLS" : "no TLS",
                            color: ingress.tls ? Theme.ok : Theme.warn)
@@ -61,7 +61,11 @@ struct IngressRow: View {
                     .foregroundStyle(Theme.text3)
                     .monospacedDigit()
             }
-            MetricChip(icon: "globe", text: ingress.primaryHost, hue: nil, truncates: true)
+            HStack(spacing: 6) {
+                // Namespace leads the second line, as in every other list.
+                if showNamespace { NamespaceBadge(name: ingress.namespace).fixedSize() }
+                MetricChip(icon: "globe", text: ingress.primaryHost, hue: nil, truncates: true)
+            }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)

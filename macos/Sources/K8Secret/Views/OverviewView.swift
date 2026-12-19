@@ -55,7 +55,7 @@ struct OverviewView: View {
         func problem(_ p: K8sPod) -> String? {
             if p.isRestartLooping { return "crash-looping" }
             if p.phase != "Running" && p.phase != "Succeeded" { return p.phase }
-            if p.restarts > 5 && p.phase == "Running" { return "\(p.restarts) restarts" }
+            if p.phase == "Running" && p.restartsRecently() { return "\(p.restarts) restarts" }
             return nil
         }
         var out: [(id: String, name: String, namespace: String, why: String, type: ResourceType)] = []

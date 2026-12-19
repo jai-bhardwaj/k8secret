@@ -166,7 +166,7 @@ final class AppState {
         counted[.configmaps] = cm?.count
         counted[.cronjobs] = cj?.count
         counted[.ingresses] = ing?.count
-        sidebarCounts = counted
+        setIfChanged(\.sidebarCounts, counted)
         sidebarCountsScope = scope
 
         // Prefill the lists not on screen. The one on screen has its own
@@ -882,8 +882,22 @@ final class AppState {
         }
     }
 
-    /// True while refreshing content that is already visible.
+    /// Set while a refresh the user asked for (⌘R, a refresh button) runs.
+    /// Background polls leave it alone, so they no longer blink the corner
+    /// spinner on and off every few seconds.
+    var userRefreshInFlight = false
+
+    /// Generic "only if different" setter. Observation notifies on every
+    /// assignment, equal or not, so a poll that re-read an unchanged list
+    /// redrew every row (and re-ran row animations) each time it ticked.
+    func setIfChanged<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<AppState, T>, _ value: T) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+    }
+
+    /// True while refreshing content that is already visible, at the
+    /// user's request.
     var isRefreshing: Bool {
+        guard userRefreshInFlight else { return false }
         let loading = switch selectedResourceType {
         case .secrets:     loadingSecrets
         case .deployments: loadingDeployments
@@ -914,13 +928,13 @@ final class AppState {
         case .secrets:
             loadingSecrets = true
             do { let listed = try await listScoped { [client] in try await client.listSecrets(namespace: $0) }
-                 if stillCurrent() { secrets = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.secrets, listed); stamp() } }
             catch { showToast("Failed to load secrets: \(error.localizedDescription)", isError: true) }
             loadingSecrets = false
         case .deployments:
             loadingDeployments = true
             do { let listed = try await listScoped { [client] in try await client.listDeployments(namespace: $0) }
-                 if stillCurrent() { deployments = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.deployments, listed); stamp() } }
             catch { showToast("Failed to load deployments: \(error.localizedDescription)", isError: true) }
             loadingDeployments = false
         case .pods:
@@ -932,14 +946,14 @@ final class AppState {
                 stopMetricsPolling()
                 do {
                     let listed = try await listScoped { [client] in try await client.listPods(namespace: $0) }
-                    if stillCurrent() { pods = listed; stamp() }
+                    if stillCurrent() { setIfChanged(\.pods, listed); stamp() }
                     var merged: [String: PodMetrics] = [:]
                     for name in scopedNamespaceNames {
                         if let metrics = try? await client.getPodMetrics(namespace: name) {
                             for m in metrics { merged[m.name] = m }
                         }
                     }
-                    if stillCurrent() { podMetrics = merged }
+                    if stillCurrent() { setIfChanged(\.podMetrics, merged) }
                 }
                 catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
                 loadingPods = false
@@ -949,9 +963,9 @@ final class AppState {
                     // one here and hand it straight to the watcher rather than listing
                     // the namespace twice on every selection.
                     let page = try await client.listPodsWithVersion(namespace: ns.name)
-                    if stillCurrent() { pods = page.pods; stamp() }
+                    if stillCurrent() { setIfChanged(\.pods, page.pods); stamp() }
                     if let metrics = try? await client.getPodMetrics(namespace: ns.name), stillCurrent() {
-                        podMetrics = Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) })
+                        setIfChanged(\.podMetrics, Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) }))
                     }
                 }
                 catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
@@ -964,30 +978,30 @@ final class AppState {
             stopMetricsPolling()
             loadingServices = true
             do { let listed = try await listScoped { [client] in try await client.listServices(namespace: $0) }
-                 if stillCurrent() { services = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.services, listed); stamp() } }
             catch { showToast("Failed to load services: \(error.localizedDescription)", isError: true) }
             loadingServices = false
         case .configmaps:
             loadingConfigMaps = true
             do { let listed = try await listScoped { [client] in try await client.listConfigMaps(namespace: $0) }
-                 if stillCurrent() { configMaps = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.configMaps, listed); stamp() } }
             catch { showToast("Failed to load configmaps: \(error.localizedDescription)", isError: true) }
             loadingConfigMaps = false
         case .cronjobs:
             loadingCronJobs = true
             do { let listed = try await listScoped { [client] in try await client.listCronJobs(namespace: $0) }
-                 if stillCurrent() { cronJobs = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.cronJobs, listed); stamp() } }
             catch { showToast("Failed to load cronjobs: \(error.localizedDescription)", isError: true) }
             // Run history rides along: recent Jobs, matched to owners in the view.
             if let runs = try? await listScoped({ [client] in try await client.listJobs(namespace: $0) }),
                stillCurrent() {
-                cronJobRuns = runs
+                setIfChanged(\.cronJobRuns, runs)
             }
             loadingCronJobs = false
         case .ingresses:
             loadingIngresses = true
             do { let listed = try await listScoped { [client] in try await client.listIngresses(namespace: $0) }
-                 if stillCurrent() { ingresses = listed; stamp() } }
+                 if stillCurrent() { setIfChanged(\.ingresses, listed); stamp() } }
             catch { showToast("Failed to load ingresses: \(error.localizedDescription)", isError: true) }
             loadingIngresses = false
         }
@@ -1113,19 +1127,19 @@ final class AppState {
         guard selectedDestination == .overview else { return }
         var details: [String] = []
         switch d {
-        case .success(let list): overviewDeployments = list; overviewDeploymentsError = nil
+        case .success(let list): setIfChanged(\.overviewDeployments, list); setIfChanged(\.overviewDeploymentsError, nil)
         case .failure(let error):
             overviewDeploymentsError = Self.shortReason(error)
             details.append("Deployments: \(error.localizedDescription)")
         }
         switch p {
-        case .success(let list): overviewPods = list; overviewPodsError = nil
+        case .success(let list): setIfChanged(\.overviewPods, list); setIfChanged(\.overviewPodsError, nil)
         case .failure(let error):
             overviewPodsError = Self.shortReason(error)
             details.append("Pods: \(error.localizedDescription)")
         }
-        overviewErrorDetail = details.isEmpty ? nil : details.joined(separator: "\n\n")
-        overviewLoaded = true
+        setIfChanged(\.overviewErrorDetail, details.isEmpty ? nil : details.joined(separator: "\n\n"))
+        setIfChanged(\.overviewLoaded, true)
         lastUpdated = Date()
     }
 
@@ -2148,6 +2162,8 @@ final class AppState {
 
     /// ⌘R: re-read whatever this window is showing.
     func refreshCurrentDestination() async {
+        userRefreshInFlight = true
+        defer { userRefreshInFlight = false }
         switch selectedDestination {
         case .overview: await loadOverview()
         case .events: await loadClusterEvents()
@@ -2156,6 +2172,9 @@ final class AppState {
     }
 
     func refreshCurrentResource() async {
+        let ownsFlag = !userRefreshInFlight
+        if ownsFlag { userRefreshInFlight = true }
+        defer { if ownsFlag { userRefreshInFlight = false } }
         await loadResourcesForCurrentType(restartWatch: false)
 
         // Keep the detail pane pointing at the refreshed copy of whatever is open,

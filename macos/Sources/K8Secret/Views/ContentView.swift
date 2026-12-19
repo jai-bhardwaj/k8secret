@@ -1445,15 +1445,27 @@ struct ConfirmDialogView: View {
                 // destructive: a delete, a replace or a scale-to-zero must be
                 // clicked, never fallen into by a stray Return. Escape always
                 // cancels. Non-destructive confirmations keep Return = confirm.
-                Button("Cancel") { state.cancelConfirmation() }
-                    .buttonStyle(Theme.SoftPill())
-                    .keyboardShortcut(action.destructive ? .defaultAction : .cancelAction)
+                // The filled pill marks the button Return presses, as in Apple's
+                // alerts: Cancel when the action is destructive, the action
+                // otherwise. A filled red-text "Delete" beside a plain Cancel
+                // looked like the default while Return in fact cancelled.
+                Group {
+                    if action.destructive {
+                        Button("Cancel") { state.cancelConfirmation() }
+                            .buttonStyle(DangerAwarePill(destructive: false))
+                    } else {
+                        Button("Cancel") { state.cancelConfirmation() }
+                            .buttonStyle(Theme.SoftPill())
+                    }
+                }
+                .keyboardShortcut(action.destructive ? .defaultAction : .cancelAction)
                 Button(action.confirmLabel) {
                     let work = action.action
                     state.confirmAction = nil
                     Task { await work() }
                 }
-                .buttonStyle(DangerAwarePill(destructive: action.destructive))
+                .buttonStyle(action.destructive ? AnyButtonStyle(SoftDangerPill())
+                                                : AnyButtonStyle(DangerAwarePill(destructive: false)))
                 .modifier(DefaultActionIf(enabled: !action.destructive))
             }
             .padding(.top, 8)
@@ -1483,6 +1495,29 @@ struct ConfirmDialogView: View {
         func body(content: Content) -> some View {
             if enabled { content.keyboardShortcut(.defaultAction) } else { content }
         }
+    }
+
+    /// The destructive choice when it is not the default: the soft pill,
+    /// speaking in red.
+    struct SoftDangerPill: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .bold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(Theme.bad)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Capsule().fill(Theme.raised))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(Theme.spring, value: configuration.isPressed)
+        }
+    }
+
+    /// Type-erased button style, so one button can take either look.
+    struct AnyButtonStyle: ButtonStyle {
+        private let make: (Configuration) -> AnyView
+        init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+        func makeBody(configuration: Configuration) -> some View { make(configuration) }
     }
 
     /// White pill; destructive actions keep the white pill but speak in red —

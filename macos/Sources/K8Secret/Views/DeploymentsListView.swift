@@ -112,15 +112,19 @@ struct DeploymentRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(deployment.name)
-                if showNamespace { NamespaceBadge(name: deployment.namespace) }
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
-                statusPill
+                statusPill.fixedSize()
                 Text(deployment.age)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
                     .monospacedDigit()
+                    .fixedSize()
             }
             HStack(spacing: 6) {
+                // The namespace leads the data line, as on Pods, so it no
+                // longer squeezes the name to "loc…oner kube-sy…".
+                if showNamespace { NamespaceBadge(name: deployment.namespace).fixedSize() }
                 // The prototype's data line: live CPU + memory, not the image
                 // (that's SPEC's job in the detail pane).
                 if let agg = state.aggregateMetrics(of: deployment) {
@@ -138,9 +142,14 @@ struct DeploymentRow: View {
                 }
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(deployment.readyReplicas == deployment.replicas && deployment.replicas > 0
-                                 ? Theme.ok : (deployment.replicas == 0 ? Color.secondary : Theme.warn))
+                                 ? Theme.ok : (deployment.replicas == 0 ? Theme.text3 : Theme.warn))
             }
-            // Mid-rollout: the prototype's progress minibar under the row.
+        }
+        .padding(.vertical, 3)
+        // Mid-rollout: the prototype's progress minibar, drawn over the row's
+        // bottom edge. As a third line it made a rolling row taller than the
+        // rest, and the list jumped when a rollout began or finished.
+        .overlay(alignment: .bottom) {
             if deployment.status == .updating, deployment.replicas > 0 {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -149,14 +158,13 @@ struct DeploymentRow: View {
                             .frame(width: geo.size.width * CGFloat(deployment.readyReplicas) / CGFloat(deployment.replicas))
                     }
                 }
-                .frame(height: 3)
-                .padding(.top, 2)
+                .frame(height: 2)
+                .offset(y: 4)
                 // The prototype's `transition: width .5s ease` — a poll's step
                 // becomes a move, not a jump.
                 .animation(.easeInOut(duration: 0.5), value: deployment.readyReplicas)
             }
         }
-        .padding(.vertical, 3)
     }
 
     @ViewBuilder

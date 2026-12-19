@@ -24,12 +24,16 @@ struct ConfigMapsListView: View {
         FilterField(prompt: "Filter configmaps…", text: $state.configMapSearch)
         List(state.filteredConfigMaps) { cm in
             HStack(spacing: 8) {
-                Text(cm.name)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(cm.name)
-                if state.allNamespaces { NamespaceBadge(name: cm.namespace) }
+                // Namespace under the name, as in Secrets and Services; side
+                // by side they cut each other to "extensi…tication kube-sys…".
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cm.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(cm.name)
+                    if state.allNamespaces { NamespaceBadge(name: cm.namespace).fixedSize() }
+                }
                 Spacer(minLength: 4)
                 Text("\(cm.dataCount)")
                     .font(.system(size: 11))

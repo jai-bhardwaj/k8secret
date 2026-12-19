@@ -59,3 +59,47 @@ final class ToastPersistenceTests: XCTestCase {
         XCTAssertNil(state.toastMessage)
     }
 }
+
+// MARK: - Old restarts don't put a healthy pod under Needs attention
+
+final class RecentRestartTests: XCTestCase {
+    private func pod(restarts: Int, lastRestart: Date?) -> K8sPod {
+        K8sPod(id: "kube-system/coredns-x", name: "coredns-x", namespace: "kube-system",
+               phase: "Running", readyCount: 1, totalCount: 1, restarts: restarts,
+               nodeName: "", podIP: "", hostIP: "", createdAt: Date(), labels: [:],
+               containers: [], ownerKind: "", ownerName: "", lastRestartAt: lastRestart)
+    }
+
+    func testRestartsWeeksAgoAreNotFlagged() {
+        let p = pod(restarts: 38, lastRestart: Date().addingTimeInterval(-71 * 86_400))
+        XCTAssertFalse(p.restartsRecently())
+        XCTAssertTrue(OverviewView.attention(deps: [], pods: [p]).isEmpty)
+    }
+
+    func testRecentRestartsAreFlagged() {
+        let p = pod(restarts: 7, lastRestart: Date().addingTimeInterval(-600))
+        XCTAssertTrue(p.restartsRecently())
+        XCTAssertEqual(OverviewView.attention(deps: [], pods: [p]).first?.why, "7 restarts")
+    }
+
+    func testAFewRestartsAreNotFlagged() {
+        XCTAssertFalse(pod(restarts: 3, lastRestart: Date()).restartsRecently())
+    }
+}
+
+// MARK: - Polls that read the same data don't redraw
+
+@MainActor
+final class SetIfChangedTests: XCTestCase {
+    func testEqualValuesAreNotReassigned() {
+        let s = AppState()
+        s.sidebarCounts = [.pods: 3]
+        var notified = 0
+        withObservationTracking { _ = s.sidebarCounts } onChange: { notified += 1 }
+        s.setIfChanged(\.sidebarCounts, [.pods: 3])
+        XCTAssertEqual(notified, 0, "an unchanged value must not invalidate views")
+        s.setIfChanged(\.sidebarCounts, [.pods: 4])
+        XCTAssertEqual(notified, 1)
+        XCTAssertEqual(s.sidebarCounts[.pods], 4)
+    }
+}

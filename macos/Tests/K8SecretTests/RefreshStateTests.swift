@@ -37,9 +37,22 @@ final class RefreshStateTests: XCTestCase {
         s.selectedResourceType = .pods
         s.pods = [pod("api-1")]
         s.loadingPods = true
+        s.userRefreshInFlight = true
 
         XCTAssertFalse(s.isInitialLoad, "content is on screen; it must stay")
-        XCTAssertTrue(s.isRefreshing, "the refresh should still be visible somewhere")
+        XCTAssertTrue(s.isRefreshing, "a refresh the user asked for should still be visible somewhere")
+    }
+
+    func testBackgroundPollShowsNoSpinner() {
+        // A poll the user didn't ask for re-reads in silence: the corner
+        // spinner blinking on every tick read as the app glitching.
+        let s = AppState()
+        s.selectedResourceType = .pods
+        s.pods = [pod("api-1")]
+        s.loadingPods = true
+
+        XCTAssertFalse(s.isInitialLoad)
+        XCTAssertFalse(s.isRefreshing)
     }
 
     func testIdleShowsNeitherIndicator() {
@@ -61,6 +74,7 @@ final class RefreshStateTests: XCTestCase {
         ]
         s.loadingDeployments = true
         s.loadingSecrets = true
+        s.userRefreshInFlight = true
 
         s.selectedResourceType = .deployments
         XCTAssertTrue(s.isRefreshing, "deployments have content, so this is a refresh")

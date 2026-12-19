@@ -102,19 +102,18 @@ struct SecretRow: View {
     /// in the detail pane, not repeated down the list.
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
+            // In the all-namespaces view the namespace sits under the name,
+            // as in the other lists. Side by side in this narrow column the
+            // two squeezed each other to "k…ns kube…".
+            VStack(alignment: .leading, spacing: 3) {
                 Text(secret.name)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .layoutPriority(1)
                 if showNamespace {
-                    // The name comes first, but the namespace keeps enough
-                    // room to be read; a long name can't squeeze it to a
-                    // sliver. The full pair is on hover.
                     NamespaceBadge(name: secret.namespace)
-                        .frame(minWidth: 40, maxWidth: 96, alignment: .leading)
+                        .fixedSize()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

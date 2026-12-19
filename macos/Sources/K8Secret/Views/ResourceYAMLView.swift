@@ -70,6 +70,10 @@ struct ResourceYAMLView: View {
                     .foregroundStyle(Theme.bad)
                     .padding(.horizontal, 20)
             } else {
+                // A two-axis scroll view centres content smaller than itself,
+                // so a short manifest floated in the middle of the pane. The
+                // content is held to at least the viewport, anchored top-left.
+                GeometryReader { viewport in
                 ScrollView([.vertical, .horizontal]) {
                     Text(YAMLHighlighter.attributed(yaml))
                         .font(.system(size: 12, design: .monospaced))
@@ -83,6 +87,9 @@ struct ResourceYAMLView: View {
                             .strokeBorder(Theme.line, lineWidth: 1))
                         .padding(.horizontal, 20)
                         .padding(.bottom, 24)
+                        .frame(minWidth: viewport.size.width, minHeight: viewport.size.height,
+                               alignment: .topLeading)
+                }
                 }
             }
         }

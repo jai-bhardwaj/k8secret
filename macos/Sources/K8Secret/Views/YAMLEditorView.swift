@@ -10,7 +10,8 @@ struct YAMLEditorView: View {
 
     @State private var editedYAML: String = ""
     @State private var hasEdits = false
-    @FocusState private var editorFocused: Bool
+    /// Bumped to hand the keyboard back to the text (after a dialog).
+    @State private var focusToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,14 +78,13 @@ struct YAMLEditorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TextEditor(text: $editedYAML)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(Theme.text)
-                    .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                // A native text view that recolours as you type. SwiftUI's
+                // TextEditor on a String can't carry colour at all, so the
+                // editor was plain white while the read-only tab was coloured.
+                YAMLCodeEditor(text: $editedYAML, focusToken: focusToken)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
                     .background(Theme.inset)
-                    .focused($editorFocused)
                     .onChange(of: editedYAML) { _, newValue in
                         hasEdits = newValue != state.rawYAML
                         guard !state.loadingYAML, !state.yamlResourcePath.isEmpty else { return }
@@ -125,7 +125,7 @@ struct YAMLEditorView: View {
         // A confirmation answered with "Cancel" (keep editing, or a declined
         // Apply) hands the keyboard back to the text.
         .onChange(of: state.confirmAction == nil) { _, dismissed in
-            if dismissed && state.showYAMLEditor { editorFocused = true }
+            if dismissed && state.showYAMLEditor { focusToken += 1 }
         }
         .onChange(of: state.rawYAML) { _, loaded in
             guard !hasEdits else { hasEdits = editedYAML != loaded; return }
@@ -138,5 +138,118 @@ private struct CancelShortcutIf: ViewModifier {
     let enabled: Bool
     func body(content: Content) -> some View {
         if enabled { content.keyboardShortcut(.cancelAction) } else { content }
+    }
+}
+
+
+// MARK: - Highlighting text view
+
+/// The YAML editor's text view: plain-text editing (undo, selection, find)
+/// with the same colours as the read-only YAML tab, reapplied in place after
+/// every edit. Only colours change, never the text, so the cursor, selection
+/// and undo history stay where they were.
+struct YAMLCodeEditor: NSViewRepresentable {
+    @Binding var text: String
+    var focusToken: Int
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let view = scroll.documentView as! NSTextView
+        view.delegate = context.coordinator
+        view.isRichText = false
+        view.allowsUndo = true
+        view.usesFindBar = true
+        view.drawsBackground = false
+        view.font = YAMLColors.font
+        view.textColor = YAMLColors.plain
+        view.insertionPointColor = YAMLColors.key
+        view.textContainerInset = NSSize(width: 8, height: 8)
+        // YAML is code: no smart quotes, dashes or replacements, which
+        // silently turned "value" into a different string.
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        view.string = text
+        YAMLColors.apply(to: view)
+        context.coordinator.lastFocusToken = focusToken
+        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView else { return }
+        context.coordinator.parent = self
+        // Text set from outside (the manifest loading, a draft restored).
+        if view.string != text {
+            view.string = text
+            YAMLColors.apply(to: view)
+        }
+        if focusToken != context.coordinator.lastFocusToken {
+            context.coordinator.lastFocusToken = focusToken
+            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: YAMLCodeEditor
+        var lastFocusToken = 0
+        init(_ parent: YAMLCodeEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            YAMLColors.apply(to: view)
+            parent.text = view.string
+        }
+    }
+}
+
+/// The YAML tab's colours as AppKit attributes, applied by range.
+enum YAMLColors {
+    static let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    static var plain: NSColor { NSColor(Theme.text2) }
+    static var key: NSColor { NSColor(Theme.accent) }
+    static var quoted: NSColor { NSColor(Theme.warn) }
+    static var comment: NSColor { NSColor(Theme.text3) }
+
+    /// Colour ranges for one document, by the same rules as `YAMLHighlighter`:
+    /// `#` comment lines, `key:` up to the first colon, quoted values.
+    static func ranges(in text: String) -> [(NSRange, NSColor)] {
+        let ns = text as NSString
+        var out: [(NSRange, NSColor)] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length),
+                               options: [.byLines, .substringNotRequired]) { _, line, _, _ in
+            let content = ns.substring(with: line)
+            if content.trimmingCharacters(in: .whitespaces).hasPrefix("#") {
+                out.append((line, comment)); return
+            }
+            let colon = (content as NSString).range(of: ":")
+            guard colon.location != NSNotFound else { return }
+            out.append((NSRange(location: line.location, length: colon.location + 1), key))
+            let rest = NSRange(location: line.location + colon.location + 1,
+                               length: line.length - colon.location - 1)
+            if ns.substring(with: rest).contains("\"") { out.append((rest, quoted)) }
+        }
+        return out
+    }
+
+    static func apply(to view: NSTextView) {
+        guard let storage = view.textStorage else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        storage.addAttribute(.font, value: font, range: all)
+        storage.addAttribute(.foregroundColor, value: plain, range: all)
+        for (range, color) in ranges(in: storage.string) {
+            storage.addAttribute(.foregroundColor, value: color, range: range)
+        }
+        storage.endEditing()
+        // New typing picks up the plain colour, not the last run's.
+        view.typingAttributes = [.font: font, .foregroundColor: plain]
     }
 }

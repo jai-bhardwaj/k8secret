@@ -235,6 +235,10 @@ struct VNextSidebar: View {
     var markLanded = false
     @State private var flyout = false
     @State private var hoverGen = 0
+    /// The collapsed-rail chip under the pointer, and where it sits, so its
+    /// hover card can be drawn beside it outside the rail's scroll view
+    /// (which would clip it).
+    @State private var railHover: RailHover?
 
     var body: some View {
         let collapsed = state.sidebarCollapsed || autoCollapsed
@@ -246,6 +250,29 @@ struct VNextSidebar: View {
         .frame(width: collapsed ? 56 : 208)
         .background(alignment: .leading) { zoneWash }
         .overlay(alignment: .trailing) { hairline }
+        .overlay(alignment: .topLeading) {
+            if collapsed && !flyout, let railHover {
+                // Placed from window coordinates: the chip's frame minus the
+                // sidebar's own origin. A named coordinate space didn't
+                // resolve across the rail's scroll view, so the card landed
+                // at the window's top-left, over the toolbar.
+                GeometryReader { geo in
+                    let origin = geo.frame(in: .global).origin
+                    let chip = railHover.frame
+                    let y = chip.midY - origin.y - RailHoverCard.height / 2
+                    RailHoverCard(destination: railHover.destination,
+                                  count: count(for: railHover.destination))
+                        .fixedSize()
+                        .offset(x: chip.maxX - origin.x + 10,
+                                y: min(max(y, chip.minY - origin.y), geo.size.height - RailHoverCard.height - 4))
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+                .id(railHover.destination)
+            }
+        }
+        .animation(Motion.stateChange, value: railHover)
         .overlay(alignment: .topLeading) {
             if collapsed && flyout {
                 flyoutPanel
@@ -271,6 +298,7 @@ struct VNextSidebar: View {
         .onChange(of: state.selectedDestination) {
             if flyout { withAnimation(Theme.easeOut) { flyout = false } }
         }
+        .onChange(of: collapsed) { railHover = nil }
         .zIndex(20)
     }
 
@@ -348,7 +376,14 @@ struct VNextSidebar: View {
                                 CollapsedChip(destination: item,
                                               isSelected: state.selectedDestination == item,
                                               isMarkSlot: item == .overview,
-                                              markLanded: markLanded) {
+                                              markLanded: markLanded,
+                                              onHover: { inside, frame in
+                                                  if inside {
+                                                      railHover = RailHover(destination: item, frame: frame)
+                                                  } else if railHover?.destination == item {
+                                                      railHover = nil
+                                                  }
+                                              }) {
                                     Task { await state.selectDestination(item) }
                                 }
                             } else {
@@ -527,9 +562,13 @@ struct CollapsedChip: View {
     let isSelected: Bool
     var isMarkSlot = false
     var markLanded = false
+    /// Hover in or out, with the chip's frame in the sidebar's space; the
+    /// sidebar draws the item's hover card from it.
+    var onHover: (Bool, CGRect) -> Void = { _, _ in }
     let action: () -> Void
 
     @State private var hovering = false
+    @State private var frame: CGRect = .zero
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -544,37 +583,96 @@ struct CollapsedChip: View {
                     DimensionalIcon(destination: destination, size: 22)
                 }
             }
-                .scaleEffect(hovering && !isSelected ? 1.14 : 1)
-                .offset(y: hovering && !isSelected ? -1 : 0)
                 .frame(width: 44, height: 44)
+                // The same pill and wash as the expanded rows: the item's hue
+                // fading to a white veil, with the theme ring, when selected;
+                // the plain hover wash otherwise. The rail used its own white
+                // glass pill (and a scale-and-lift on hover that made icons
+                // jump), so the collapsed and expanded sidebars disagreed.
                 .background {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.white.opacity(scheme == .dark ? 0.14 : 0.72))
+                            .fill(LinearGradient(
+                                colors: [hue.opacity(0.30), Color.white.opacity(scheme == .dark ? 0.11 : 0.40)],
+                                startPoint: .leading, endPoint: .trailing))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                    .strokeBorder(
-                                        scheme == .dark ? Color.white.opacity(0.12)
-                                                        : Color(hex: 0x3A2A5E).opacity(0.19),
-                                        lineWidth: 1)
-                            )
-                            .overlay(alignment: .top) {
-                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                    .fill(.white.opacity(scheme == .dark ? 0.2 : 0.9))
-                                    .frame(height: 1)
-                                    .padding(.horizontal, 4)
-                            }
-                            .shadow(color: .black.opacity(0.15), radius: 9, y: 3)
+                                    .strokeBorder(Theme.selRing, lineWidth: 1))
+                            .shadow(color: .black.opacity(0.25), radius: 11, y: 3)
+                    } else if hovering {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(scheme == .dark ? Color.white.opacity(0.07)
+                                                  : Color(hex: 0x3A2A5E).opacity(0.07))
                     }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .background {
+            GeometryReader { geo in
+                let f = geo.frame(in: .global)
+                Color.clear
+                    .onAppear { frame = f }
+                    .onChange(of: f) { _, new in frame = new }
+            }
+        }
+        .onHover { inside in
+            hovering = inside
+            onHover(inside, frame)
+        }
         .motion(Motion.stateChange, value: hovering)
         .accessibilityLabel(destination.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help(destination.title)
+        // No `.help` here: the hover card names the item at once, and the
+        // system tooltip arriving a second later on top of it doubled it up.
+    }
+    private var hue: Color { Theme.moduleHue(destination.moduleKey, scheme: scheme) }
+}
+
+/// Which collapsed-rail chip is hovered, and its frame in the window.
+struct RailHover: Equatable {
+    let destination: AppDestination
+    let frame: CGRect
+}
+
+/// The name card beside a hovered chip on the collapsed rail: the item's
+/// title (and count, as the expanded row shows it) on the flyout's glass,
+/// with the item's own hue as a soft wash from the leading edge.
+struct RailHoverCard: View {
+    static let height: CGFloat = 30
+    let destination: AppDestination
+    let count: Int?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(destination.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            if let count {
+                Text("\(count)")
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.text2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: Self.height)
+        .background {
+            // A solid-enough base so the text under the card doesn't read
+            // through it; the hue wash and glass sit on top.
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(scheme == .dark ? Color(hex: 0x16223D).opacity(0.92) : Color.white.opacity(0.88))
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Theme.moduleHue(destination.moduleKey, scheme: scheme).opacity(0.32),
+                             Color.white.opacity(scheme == .dark ? 0.06 : 0.30)],
+                    startPoint: .leading, endPoint: .trailing))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(scheme == .dark ? 0.16 : 0.5), lineWidth: 1))
+        }
+        .floatGlass(radius: 11)
     }
 }
 

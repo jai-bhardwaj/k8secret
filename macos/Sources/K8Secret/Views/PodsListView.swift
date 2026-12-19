@@ -124,19 +124,24 @@ struct PodRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(pod.name)
+                    .layoutPriority(1)
 
-                if showNamespace { NamespaceBadge(name: pod.namespace) }
-
-                Spacer()
+                Spacer(minLength: 4)
 
                 phaseBadge
+                    .fixedSize()
 
                 Text(pod.age)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.text3)
+                    .fixedSize()
             }
 
-            // Row 2: metrics chips (only for running pods with metrics)
+            // Row 2: namespace (all-namespaces view), then metrics chips for
+            // running pods. The namespace sits here rather than beside the
+            // name, where the two squeezed each other to "bro…kjh k8s…".
+            HStack(spacing: 8) {
+            if showNamespace { NamespaceBadge(name: pod.namespace).fixedSize() }
             if let m = metrics, pod.phase.lowercased() == "running" {
                 // Degrade predictably in the 280pt column: drop the R/L
                 // badges before anything can crush or wrap.
@@ -149,18 +154,19 @@ struct PodRow: View {
                                     requestPct: m.memPercent(pod: pod),
                                     limitPct: m.memLimitPercent(pod: pod))
                         Spacer(minLength: 8)
-                        podInfoChips
+                        podInfoChips.fixedSize()
                     }
                     HStack(spacing: 10) {
                         compactChip(icon: "cpu", color: Theme.cpu, usage: m.totalCPU)
                         compactChip(icon: "memorychip", color: Theme.memory, usage: m.totalMemory)
                         Spacer(minLength: 8)
-                        podInfoChips
+                        podInfoChips.fixedSize()
                     }
                 }
             } else {
                 // No metrics — still show ready/restarts/containers
-                podInfoChips
+                podInfoChips.fixedSize()
+            }
             }
         }
         .padding(.vertical, 4)

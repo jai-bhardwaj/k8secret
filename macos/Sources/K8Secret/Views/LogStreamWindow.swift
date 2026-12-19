@@ -316,8 +316,12 @@ struct SelectableLogView: NSViewRepresentable {
     let jumpToken: Int
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        let textView = NSTextView()
+        // AppKit's own factory sets the text view up to grow with its text
+        // (vertically resizable, width-tracking, unbounded max size). A bare
+        // NSTextView() kept its first frame, so the scroll range stayed a few
+        // lines tall and "scroll to end" landed near the top.
+        let scrollView = NSTextView.scrollableTextView()
+        let textView = scrollView.documentView as! NSTextView
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -336,9 +340,9 @@ struct SelectableLogView: NSViewRepresentable {
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             textView.isHorizontallyResizable = true
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
 
-        scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = !wrapLines
         scrollView.drawsBackground = false
@@ -363,6 +367,7 @@ struct SelectableLogView: NSViewRepresentable {
             textView.textContainer?.widthTracksTextView = false
             textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             textView.isHorizontallyResizable = true
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             scrollView.hasHorizontalScroller = true
         }
 
@@ -427,7 +432,11 @@ struct SelectableLogView: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let textView = self.textView else { return }
                 self.scrollingProgrammatically = true
-                textView.scrollToEndOfDocument(nil)
+                if let container = textView.textContainer {
+                    textView.layoutManager?.ensureLayout(for: container)
+                }
+                let end = (textView.string as NSString).length
+                textView.scrollRangeToVisible(NSRange(location: end, length: 0))
                 self.scrollingProgrammatically = false
             }
         }
