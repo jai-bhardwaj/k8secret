@@ -234,6 +234,9 @@ final class AppState {
     var configMapData: [K8sKeyValue] = []
     /// `resourceVersion` the open configmap was read at; every save sends it.
     var configMapResourceVersion: String?
+    /// Why the selected ConfigMap could not be read; nil when it was. An empty
+    /// pane would otherwise claim that it has no keys.
+    var configMapLoadError: String?
     var loadingConfigMapData = false
     var events: [K8sEvent] = []
     var podLogs: String = ""
@@ -1203,6 +1206,7 @@ final class AppState {
         selectedConfigMap = cm
         configMapData = []
         configMapResourceVersion = nil
+        configMapLoadError = nil
         await loadConfigMapData()
     }
 
@@ -1219,7 +1223,13 @@ final class AppState {
             }
             configMapData = result.items
             configMapResourceVersion = result.resourceVersion
+            configMapLoadError = nil
         } catch {
+            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace) else {
+                loadingConfigMapData = false
+                return
+            }
+            configMapLoadError = error.localizedDescription
             showToast("Failed to load configmap: \(error.localizedDescription)", isError: true)
         }
         loadingConfigMapData = false

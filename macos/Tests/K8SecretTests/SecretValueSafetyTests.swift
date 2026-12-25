@@ -306,6 +306,24 @@ final class SecretValueSafetyTests: XCTestCase {
         XCTAssertTrue(server.writes.isEmpty)
     }
 
+    func testAConfigMapThatDidNotLoadIsNotCalledEmpty() async {
+        server.put("configmaps", "settings", data: ["K": "v"])
+        server.deny("configmaps", "settings")
+        await state.selectConfigMap(configMap("settings"))
+        XCTAssertNotNil(state.configMapLoadError)
+
+        server.allow("configmaps", "settings")          // Try Again
+        await state.loadConfigMapData()
+        XCTAssertNil(state.configMapLoadError)
+        XCTAssertEqual(state.configMapData.map(\.key), ["K"])
+
+        server.deny("configmaps", "settings")
+        await state.selectConfigMap(configMap("settings"))
+        server.put("configmaps", "empty", data: [:])
+        await state.selectConfigMap(configMap("empty"))
+        XCTAssertNil(state.configMapLoadError, "the last one's failure is not this one's")
+    }
+
     // MARK: Fault 7. Delete, then import
 
     func testImportingAKeyMarkedForDeletionKeepsIt() async {

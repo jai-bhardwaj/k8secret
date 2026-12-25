@@ -49,6 +49,47 @@ final class ClusterSwitchTests: FakeClusterTestCase {
         XCTAssertEqual(production.writes.count, 0)
     }
 
+    /// The editor's question is answered after the window has moved on.
+    func testAYAMLApplyIsNotSentToTheClusterSwitchedTo() async throws {
+        let object: [String: Any] = ["apiVersion": "v1", "kind": "Secret",
+                                     "metadata": ["name": "app", "namespace": "shop"], "data": ["A": "YQ=="]]
+        func cluster() throws -> FakeCluster {
+            try fake { method, path in
+                path.hasSuffix("/secrets/app") ? .json(200, object) : FakeCluster.openCluster(method, path)
+            }
+        }
+        let staging = try cluster(), production = try cluster()
+        try useContexts([("staging", staging.server, nil), ("production", production.server, nil)])
+        let state = AppState(initialContext: "staging")
+        await state.connect()
+        XCTAssertEqual(state.connectionState, .connected)
+
+        await state.loadRawYAML(apiPath: "/api/v1/namespaces/shop/secrets/app")
+        state.showYAMLEditor = true
+        let edited = state.rawYAML.replacingOccurrences(of: "YQ==", with: "Yg==")
+        XCTAssertNotEqual(edited, state.rawYAML)
+        state.requestApplyRawYAML(text: edited)
+        let question = try XCTUnwrap(state.confirmAction)
+
+        await state.switchContext("production")
+        XCTAssertEqual(state.connectionState, .connected)
+        XCTAssertFalse(state.showYAMLEditor)
+        XCTAssertNil(state.confirmAction)
+        await question.action()
+        let applied = await state.applyRawYAML(edited)
+        XCTAssertFalse(applied)
+        XCTAssertEqual(production.writes.count, 0)
+        XCTAssertEqual(staging.writes.count, 0)
+
+        // Back where it belongs, it does go through.
+        await state.switchContext("staging")
+        await state.loadRawYAML(apiPath: "/api/v1/namespaces/shop/secrets/app")
+        XCTAssertEqual(state.yamlDraft?.text, edited)
+        _ = await state.applyRawYAML(edited)
+        XCTAssertEqual(staging.writes.count, 1)
+        XCTAssertEqual(production.writes.count, 0)
+    }
+
     func testRunNowDoesNotStartAJobReadInAnotherCluster() async throws {
         let cronJob: [String: Any] = ["metadata": ["name": "bill"], "spec": ["jobTemplate": ["spec": [:] as [String: Any]]]]
         let staging = try fake { method, path in
