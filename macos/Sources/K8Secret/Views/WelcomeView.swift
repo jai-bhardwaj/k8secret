@@ -14,22 +14,18 @@ enum Welcome {
 
     /// What this build should announce after an update.
     static let highlights: [(String, String)] = [
-        ("Three things you reported",
-         "The replica editor could get permanently stuck — cancelling the confirmation left Apply doing nothing at all for that number, and Esc now puts the field back. Port forwards can take a path, remembered per service, so a dashboard opens where it actually lives instead of at the root. And sending feedback finally fills in the issue title, rather than leaving you to invent one."),
-        ("It opens on your whole cluster",
-         "\(AppConstants.appName) used to start in the namespace called default, which on most clusters is the one with nothing in it — so the first thing you saw was an empty app. It now opens on every namespace, and asks the API server for the whole cluster in one request rather than one per namespace. A kubeconfig context that names a namespace still wins."),
-        ("A window per cluster",
-         "Every window is one cluster, painted in its own color — ⌘N opens as many as you need, each with its own namespace, scope and selection."),
-        ("It opens like an app",
-         "A launch that assembles and hands the window over, a first run that asks which cluster, and a guided tour that points at the real controls rather than pictures of them."),
-        ("YAML, a tab away",
-         "Every resource shows its live manifest from the API server. Secret values stay covered there — opening a tab is not asking to see them."),
-        ("Search wherever you pick",
-         "Filter clusters and namespaces by name, with counts beside them and the ones you actually use on top. ⌘K still jumps anywhere in the cluster."),
-        ("Fixed: browsing all namespaces",
-         "Scoped to every namespace, the app was discarding what it had already fetched — secrets read as empty, logs never arrived, and saving a secret did nothing at all. It works."),
-        ("Shown, not just told",
-         "This panel now offers the tour, and a release that adds things worth pointing at brings it back. Settings has it whenever you want it again."),
+        ("K8Secret is now called \(AppConstants.appName)",
+         "It is the same app, from the same person, and your settings are kept. A copy that updated itself is still called K8Secret.app in Applications; that is fine."),
+        ("Limited logins work",
+         "An account that may use only one namespace can now connect. A list you may not read says so, instead of looking empty."),
+        ("Binary secret values are safe",
+         "They can't be edited or overwritten by accident, and an export leaves them out and says so. Before, saving such a secret could replace the real data."),
+        ("Secrets stay covered, and on this Mac",
+         "The YAML tab also hides values in the note that kubectl apply leaves behind. A value copied with the button does not reach your other Apple devices. Since 0.7.2, nothing your clusters answer is saved to disk."),
+        ("Switching clusters stops what was under way",
+         "Nothing you started in one cluster is repeated in the next one."),
+        ("A more careful YAML editor",
+         "It names the keys an Apply will delete, and refuses text it can't read. Long error messages can be read to the end."),
     ]
 
     static var needsFirstRun: Bool {
@@ -96,7 +92,7 @@ struct FirstRunView: View {
             }
 
             if contexts.isEmpty {
-                Text("No contexts found in ~/.kube/config.")
+                Text("No contexts found in your kubeconfig.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.warn)
             } else {
@@ -126,7 +122,7 @@ struct FirstRunView: View {
                 }
             }
 
-            Text("Secrets are decoded on your Mac and never leave it. No account, no telemetry.")
+            Text("\(AppConstants.appName) sends secrets only to your own clusters. No account, no telemetry.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.text3)
                 .multilineTextAlignment(.center)

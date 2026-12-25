@@ -70,11 +70,13 @@ struct StatusBarView: View {
             .tip("Switch cluster (⌃⌘K)")
             .font(.system(size: 11))
 
-            statusDivider
+            if state.connectionState == .connected {
+                statusDivider
 
-            Text(state.liveUpdatesProblem ?? "Live updates")
-                .font(.system(size: 11))
-                .foregroundStyle(state.liveUpdatesProblem != nil ? Theme.warn : Theme.text2)
+                Text(state.liveUpdatesProblem ?? "Live updates")
+                    .font(.system(size: 11))
+                    .foregroundStyle(state.liveUpdatesProblem != nil ? Theme.warn : Theme.text2)
+            }
 
             if full, let updated = state.lastUpdated {
                 statusDivider

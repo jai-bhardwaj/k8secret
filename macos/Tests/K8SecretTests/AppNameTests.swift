@@ -7,6 +7,7 @@ final class AppNameTests: XCTestCase {
     /// Text in the code that still holds the old name, on purpose.
     private let kept = [
         "\"K8Secret.lastContext\"",                       // a setting: a new key would lose it
+        "K8Secret is now called ", "still called K8Secret.app", // What's new in 0.7.3
         "\"K8Secret-update.dmg\"", "\".K8Secret-old.app\"", // working files nobody sees
     ]
 
