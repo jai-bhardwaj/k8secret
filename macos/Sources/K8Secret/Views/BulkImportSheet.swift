@@ -106,7 +106,10 @@ struct BulkImportSheet: View {
                                         .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
                                     Text("=")
                                         .foregroundStyle(Theme.text3)
-                                    Text(value.prefix(80) + (value.count > 80 ? "..." : ""))
+                                    // Covered like every value; what was
+                                    // pasted can be read in the field above.
+                                    Text(KVRow.mask(value))
+                                        .accessibilityLabel("Value hidden for \(key)")
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)

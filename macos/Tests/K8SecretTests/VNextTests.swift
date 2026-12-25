@@ -3,37 +3,38 @@ import XCTest
 
 // MARK: - Secret masking
 
-/// The mask has two jobs that pull against each other: recognisable enough to
-/// tell credentials apart, opaque enough to reveal nothing. These pin the
-/// balance point.
+/// A covered value gives nothing away: no character of it, and no hint of its
+/// length.
 final class SecretMaskTests: XCTestCase {
+    private let dots = String(repeating: "•", count: 12)
 
-    func testLongValueShowsStartAndEnd() {
-        XCTAssertEqual(KVRow.mask("sk_live_51MZqLwFj3aB9dK2m"), "sk_l••••••dK2m")
+    func testEveryValueShowsTheSameDots() {
+        for value in ["a", " ", "ab", "hunter2000!", "abcdefghijkl", "sk_live_51MZqLwFj3aB9dK2m",
+                      "zwölf🔑\nZeilen", String(repeating: "a", count: 5000)] {
+            XCTAssertEqual(KVRow.mask(value), dots)
+        }
     }
 
-    func testDotCountIsConstantRegardlessOfLength() {
-        // A variable-width mask leaks length; six dots for a 12-char value and
-        // six for a 200-char value must look identical in the middle.
-        let short = KVRow.mask(String(repeating: "a", count: 12))
-        let long = KVRow.mask(String(repeating: "a", count: 200))
-        XCTAssertEqual(short.filter { $0 == "•" }.count, long.filter { $0 == "•" }.count)
+    /// The export preview shows the keys; the copy itself holds the values.
+    func testExportPreviewCoversValuesAndLength() {
+        let short = [("API_KEY", "xy"), ("EMPTY", "")]
+        let long = [("API_KEY", "sk_live_51MZqLwFj3aB9dK2m\nsecond line"), ("EMPTY", "")]
+        XCTAssertEqual(EnvExport.coveredPreview(long, leftOut: ["STORE"]),
+                       "# Left out, its value is binary and not text: STORE\nAPI_KEY=\(dots)\nEMPTY=(empty)")
+        XCTAssertEqual(EnvExport.coveredPreview(short), EnvExport.coveredPreview(long))
+        XCTAssertEqual(EnvExport.parse(EnvExport.render(long)).first?.1, long[0].1)
     }
 
-    func testExactlyTwelveCharactersIsMaskedWithEnds() {
-        XCTAssertEqual(KVRow.mask("abcdefghijkl"), "abcd••••••ijkl")
-    }
-
-    func testShortValueIsFullyMasked() {
-        // Showing 8 of 10 characters wouldn't be masking.
-        let masked = KVRow.mask("hunter2000!")
-        XCTAssertFalse(masked.contains("hunter"))
-        XCTAssertFalse(masked.contains("2000"))
-        XCTAssertEqual(masked, String(repeating: "•", count: 12))
-    }
-
-    func testShortMaskDoesNotLeakLengthEither() {
-        XCTAssertEqual(KVRow.mask("ab"), KVRow.mask("abcdefghijk"))
+    /// Searching must not find a binary value by its size.
+    @MainActor
+    func testSearchDoesNotTellABinaryValuesSize() {
+        let state = AppState()
+        state.secretData = [K8sKeyValue(id: "STORE", key: "STORE", value: "<binary — 5 bytes>", isBinary: true),
+                            K8sKeyValue(id: "USER", key: "USER", value: "ada")]
+        state.kvSearch = "5 bytes"
+        XCTAssertTrue(state.displayedKVs.isEmpty)
+        state.kvSearch = "stor"
+        XCTAssertEqual(state.displayedKVs.map(\.key), ["STORE"])
     }
 
     func testEmptyValueSaysEmpty() {

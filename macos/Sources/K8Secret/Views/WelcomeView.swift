@@ -21,7 +21,7 @@ enum Welcome {
         ("Binary secret values are safe",
          "They can't be edited or overwritten by accident, and an export leaves them out and says so. Before, saving such a secret could replace the real data."),
         ("Secrets stay covered, and on this Mac",
-         "The YAML tab also hides values in the note that kubectl apply leaves behind. A value copied with the button does not reach your other Apple devices. Since 0.7.2, nothing your clusters answer is saved to disk."),
+         "Values are covered completely; before, the first and last four characters of longer ones stayed visible. The YAML tab also hides values in the note that kubectl apply leaves behind. A value copied with the button does not reach your other Apple devices. Since 0.7.2, nothing your clusters answer is saved to disk."),
         ("Switching clusters stops what was under way",
          "Nothing you started in one cluster is repeated in the next one."),
         ("A more careful YAML editor",

@@ -34,6 +34,12 @@ enum EnvExport {
             + pairs.map { "\($0.0)=\(quote($0.1))" }).joined(separator: "\n")
     }
 
+    /// `render` with every value covered, for the screen.
+    static func coveredPreview(_ pairs: [(String, String)], leftOut: [String] = []) -> String {
+        ([render([], leftOut: leftOut)].filter { !$0.isEmpty }
+            + pairs.map { "\($0.0)=\(KVRow.mask($0.1))" }).joined(separator: "\n")
+    }
+
     /// Read a `.env` back: the inverse of `render`, so Export then Import
     /// returns the same values. Double-quoted values undo `quote`'s escapes
     /// (`\n`, `\"`, `\\`, `\t`) and may also span several raw lines, as a
@@ -111,12 +117,14 @@ enum EnvExport {
 
 /// The export sheet both Secrets and ConfigMaps use.
 ///
-/// The preview shows plaintext deliberately: export is a single-purpose act the
-/// user just asked for, and masking the thing they're about to copy would be
-/// security theater. The warning does the real work instead.
+/// A secret's values stay covered in the preview: the copy and the file hold
+/// them in full, and choosing one of those is what asks for them. ConfigMap
+/// values aren't sensitive, so their preview shows them.
 struct EnvExportSheet: View {
     let title: String
     let pairs: [(String, String)]
+    /// True for a secret: the preview then shows its keys and no values.
+    let covered: Bool
     /// e.g. "includes 2 staged changes not yet saved" — nil when clean.
     let stagedNote: String?
     /// Keys with binary values, which this format can't hold.
@@ -142,13 +150,13 @@ struct EnvExportSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("PREVIEW")
+            Text(covered ? "PREVIEW (values covered here, in full in the copy and the file)" : "PREVIEW")
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(0.8)
                 .foregroundStyle(Theme.text3)
 
             ScrollView {
-                Text(rendered)
+                Text(covered ? EnvExport.coveredPreview(pairs, leftOut: leftOut) : rendered)
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

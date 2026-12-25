@@ -210,6 +210,7 @@ struct ConfigMapDetailView: View {
                 EnvExportSheet(
                     title: cm.name,
                     pairs: state.configMapData.map { ($0.key, $0.value) },
+                    covered: false,
                     stagedNote: nil
                 )
                     .tooltipHost()

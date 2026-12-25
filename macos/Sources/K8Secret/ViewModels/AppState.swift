@@ -666,7 +666,8 @@ final class AppState {
         if !kvSearch.isEmpty {
             rows = rows.filter {
                 $0.key.localizedCaseInsensitiveContains(kvSearch) ||
-                $0.value.localizedCaseInsensitiveContains(kvSearch)
+                // A binary value holds a description here, which names its size.
+                (!$0.isBinary && $0.value.localizedCaseInsensitiveContains(kvSearch))
             }
         }
 

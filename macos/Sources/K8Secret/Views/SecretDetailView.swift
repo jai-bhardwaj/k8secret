@@ -176,6 +176,7 @@ struct SecretDetailView: View {
             EnvExportSheet(
                 title: state.selectedSecret?.name ?? "secret",
                 pairs: state.secretExportPairs,
+                covered: true,
                 stagedNote: stagedNote,
                 leftOut: state.secretExportLeftOut
             )
@@ -357,15 +358,11 @@ struct KVRow: View {
     /// open doesn't stay on screen for the next screen share.
     static let revealDuration: Duration = .seconds(30)
 
-    /// Fixed-width mask so the dots don't leak the length of the secret.
-    /// Start and end visible, a *fixed* six dots between — enough to recognise
-    /// which credential this is ("sk_l…dK2m") without revealing it, and the
-    /// constant dot count still doesn't leak the value's length. Short values
-    /// stay fully masked: showing 8 of 10 characters wouldn't be masking.
-    static func mask(_ value: String) -> String {
-        if value.isEmpty { return "(empty)" }
-        guard value.count >= 12 else { return String(repeating: "•", count: 12) }
-        return value.prefix(4) + "••••••" + value.suffix(4)
+    /// What stands in for a covered value: the same twelve dots for every
+    /// value, so neither a character of it nor its length shows. Only an empty
+    /// value says so, because dots would claim there is one.
+    nonisolated static func mask(_ value: String) -> String {
+        value.isEmpty ? "(empty)" : "••••••••••••"
     }
 
     var body: some View {
@@ -427,7 +424,8 @@ struct KVRow: View {
     private var value: some View {
         HStack(spacing: 0) {
                 if kv.isBinary {
-                    Label("\(kv.value) · locked, can't be edited here", systemImage: "lock.fill")
+                    // Not `kv.value`: its description names the size.
+                    Label("Binary value · locked, can't be edited here", systemImage: "lock.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.text3)
                         .strikethrough(kv.status == .deleted)

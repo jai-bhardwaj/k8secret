@@ -16,7 +16,7 @@ Or grab the `.dmg` manually from the [latest GitHub release](https://github.com/
 
 ![Lanternhex — the Overview](docs/screenshots/overview.png)
 
-Lanternhex talks to the Kubernetes API directly using your `~/.kube/config` (no kubectl shell-out except for port-forwards), so it is fast, genuinely multi-cluster, and cmd-tab-able.
+Lanternhex talks to the Kubernetes API directly using your `~/.kube/config` (it starts `kubectl` only for port-forwards and the pod shell), so it is fast, genuinely multi-cluster, and cmd-tab-able.
 
 **0.6 rebuilt the interface.** Every window is one cluster, painted in a color you choose, so which cluster you are looking at is answerable from across the room — and a window that is showing production can be made unmistakable.
 
@@ -36,13 +36,13 @@ Replica counts, images, conditions, labels and events. The stepper counts from t
 
 ### Pods — usage against requests, and live logs
 
-CPU and memory per pod with the ratio against its requests, restart counts, placement, containers and events. Logs stream in their own window with search and severity filters.
+CPU and memory per pod and, where there is room, the ratio against its requests, restart counts, placement, containers and events. Logs stream in their own window with search and severity filters.
 
 ![Pods](docs/screenshots/pods.png)
 
 ### Secrets — covered until you ask
 
-Opaque secrets decode into plain key/value pairs, **masked by default** and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers that respect the mark skip it — and clears it after 45 seconds. A copy made with the button stays on this Mac. Binary values, such as a keystore, are shown as binary and can't be edited or overwritten here.
+Opaque secrets decode into plain key/value pairs, **covered completely** — the same twelve dots for every value, whatever its length — and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers that respect the mark skip it — and clears it after 45 seconds. A copy made with the button stays on this Mac. Binary values, such as a keystore, are shown as binary and can't be edited or overwritten here.
 
 Edits are staged and applied as a **single atomic merge-patch**, conditional on the `resourceVersion` the secret was read at: either every change lands or none does, and if someone else edited it meanwhile you get a conflict instead of silently clobbering their work. Bulk import from `.env` or JSON, and export the same way; an export leaves binary values out and says so.
 
@@ -60,7 +60,7 @@ A secret's manifest is editable in place — applied as one write, on the versio
 
 ### As many clusters as you keep
 
-⌘N opens a chooser rather than a second window onto the same place. Open ten if you like — each window has its own cluster, namespace, scope and selection. Both pickers filter by name, count what they list, and put the clusters you actually use on top.
+⌘N opens a chooser rather than a second window onto the same place. Open ten if you like — each window has its own cluster, namespace, scope and selection. Both pickers filter by name and count what they list. With more than eight clusters, they put the ones you actually use on top.
 
 ![Cluster switcher](docs/screenshots/clusters.png)
 
@@ -130,7 +130,7 @@ If that tradeoff isn't acceptable for your environment, build from source.
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
 - A working `~/.kube/config` with at least one context
 - No cluster-wide rights: a login that may work in only one namespace connects there, to the namespace of its context. A list it may not read says so
-- `kubectl` if you want port-forwarding (Lanternhex looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
+- `kubectl` if you want port-forwarding or a shell in a pod (Lanternhex looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
 
 Lanternhex reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open Lanternhex from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/Lanternhex.app/Contents/MacOS/k8secret`. A login helper named without a path is looked for in `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `~/.local/bin` and `~/bin`, then in the `PATH` the app was started with. If yours lies elsewhere, such as inside a `google-cloud-sdk` folder, start the app from Terminal or write the full path in your kubeconfig. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
 
@@ -167,7 +167,7 @@ Before anything is mounted or installed, the updater:
 2. requires the manifest to publish a **SHA-256**, and refuses the update if it's missing,
 3. **verifies the downloaded DMG against that digest** and aborts on any mismatch.
 
-You can disable update checks by removing `AppConstants.updateManifestURL` in source — there's no setting toggle yet.
+There is no setting to switch update checks off yet. If you build from source, set `updateManifestURL` to `""` in `macos/Sources/K8Secret/AppConstants.swift`; the app then checks nothing and says "Invalid update URL" at each start.
 
 ---
 
