@@ -17,7 +17,7 @@ enum Welcome {
         ("Three things you reported",
          "The replica editor could get permanently stuck — cancelling the confirmation left Apply doing nothing at all for that number, and Esc now puts the field back. Port forwards can take a path, remembered per service, so a dashboard opens where it actually lives instead of at the root. And sending feedback finally fills in the issue title, rather than leaving you to invent one."),
         ("It opens on your whole cluster",
-         "K8Secret used to start in the namespace called default, which on most clusters is the one with nothing in it — so the first thing you saw was an empty app. It now opens on every namespace, and asks the API server for the whole cluster in one request rather than one per namespace. A kubeconfig context that names a namespace still wins."),
+         "\(AppConstants.appName) used to start in the namespace called default, which on most clusters is the one with nothing in it — so the first thing you saw was an empty app. It now opens on every namespace, and asks the API server for the whole cluster in one request rather than one per namespace. A kubeconfig context that names a namespace still wins."),
         ("A window per cluster",
          "Every window is one cluster, painted in its own color — ⌘N opens as many as you need, each with its own namespace, scope and selection."),
         ("It opens like an app",
@@ -85,7 +85,7 @@ struct FirstRunView: View {
             ClusterMark(size: 76)
 
             VStack(spacing: 7) {
-                Text("Welcome to K8Secret")
+                Text("Welcome to \(AppConstants.appName)")
                     .font(.system(size: 27, weight: .light))
                     .foregroundStyle(Theme.text)
                 Text("Pick a kubeconfig context to connect. You can switch any time from the cluster pill in the toolbar, or with ⌃⌘K.")
@@ -155,7 +155,7 @@ struct WhatsNewView: View {
                     Text("What's new")
                         .font(.system(size: 20, weight: .light))
                         .foregroundStyle(Theme.text)
-                    Text("K8Secret \(AppConstants.version)")
+                    Text("\(AppConstants.appName) \(AppConstants.version)")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(Theme.text3)
                 }

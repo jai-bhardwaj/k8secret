@@ -1,10 +1,22 @@
-# K8Secret
+# Lanternhex
+
+**Lanternhex, a Mac app for Kubernetes®**
 
 A native macOS app for Kubernetes — secrets, deployments, pods, services, cronjobs, ingresses, logs and port-forwards — in one window that behaves like a Mac app rather than a terminal wearing a UI.
 
-![K8Secret — the Overview](docs/screenshots/overview.png)
+The app is free and open source. Lanternhex was called K8Secret until version 0.7.2.
 
-K8Secret talks to the Kubernetes API directly using your `~/.kube/config` (no kubectl shell-out except for port-forwards), so it is fast, genuinely multi-cluster, and cmd-tab-able.
+```bash
+curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/install.sh | bash
+```
+
+Or grab the `.dmg` manually from the [latest GitHub release](https://github.com/jai-bhardwaj/lanternhex/releases/latest).
+
+[Why does macOS warn about this app?](#why-does-macos-warn-about-this-app)
+
+![Lanternhex — the Overview](docs/screenshots/overview.png)
+
+Lanternhex talks to the Kubernetes API directly using your `~/.kube/config` (no kubectl shell-out except for port-forwards), so it is fast, genuinely multi-cluster, and cmd-tab-able.
 
 **0.6 rebuilt the interface.** Every window is one cluster, painted in a color you choose, so which cluster you are looking at is answerable from across the room — and a window that is showing production can be made unmistakable.
 
@@ -70,30 +82,32 @@ And it opens like an app: the mark assembles, then flies into the rail it become
 
 ## Install
 
-One-liner (downloads the latest `.dmg`, checks it, copies `K8Secret.app` to `/Applications`):
+One-liner (downloads the latest `.dmg`, checks it, copies `Lanternhex.app` to `/Applications`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/install.sh | bash
 ```
 
 Homebrew:
 
 ```bash
-brew install --cask jai-bhardwaj/tap/k8secret
+brew install --cask jai-bhardwaj/tap/lanternhex
 ```
 
-Or grab the `.dmg` manually from the [latest GitHub release](https://github.com/jai-bhardwaj/k8secret/releases/latest), or look up the version + URL via the [release manifest](https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/latest.json).
+If you have the old Homebrew entry, `k8secret`, move to the new one with `brew update && brew upgrade --cask jai-bhardwaj/tap/lanternhex`. The full name is needed once, because Homebrew asks you to trust the new entry.
+
+Or grab the `.dmg` manually from the [latest GitHub release](https://github.com/jai-bhardwaj/lanternhex/releases/latest), or look up the version + URL via the [release manifest](https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/latest.json).
 
 The installer verifies the DMG's **SHA-256 against the release manifest** before mounting it, and refuses to install on a mismatch. If you download manually, check it yourself:
 
 ```bash
-shasum -a 256 K8Secret-*.dmg
+shasum -a 256 Lanternhex-*.dmg
 # compare against the "sha256" field in release/latest.json
 ```
 
 ### Why does macOS warn about this app?
 
-K8Secret ships **ad-hoc signed and not notarized**, and that's a deliberate choice: this is a free, open-source personal project, and notarization requires a paid Apple Developer account. Both installers above remove the quarantine flag after verifying the download, so you won't see a Gatekeeper prompt — but it means you are trusting the checksum chain above rather than Apple's notarization.
+Lanternhex ships **ad-hoc signed and not notarized**, and that's a deliberate choice: this is a free, open-source personal project, and notarization requires a paid Apple Developer account. Both installers above remove the quarantine flag after verifying the download, so you won't see a Gatekeeper prompt — but it means you are trusting the checksum chain above rather than Apple's notarization.
 
 What stands in for notarization here:
 
@@ -104,7 +118,7 @@ What stands in for notarization here:
 If you downloaded the `.dmg` by hand and macOS blocks it ("Apple cannot check it for malicious software"), verify the checksum as shown above, then clear the flag yourself:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/K8Secret.app
+xattr -dr com.apple.quarantine /Applications/Lanternhex.app
 ```
 
 If that tradeoff isn't acceptable for your environment, build from source.
@@ -115,27 +129,27 @@ If that tradeoff isn't acceptable for your environment, build from source.
 
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
 - A working `~/.kube/config` with at least one context
-- `kubectl` if you want port-forwarding (K8Secret looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
+- `kubectl` if you want port-forwarding (Lanternhex looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
 
-K8Secret reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open K8Secret from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/K8Secret.app/Contents/MacOS/k8secret`. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
+Lanternhex reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open Lanternhex from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/Lanternhex.app/Contents/MacOS/k8secret`. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
 
-Client-certificate clusters need a keychain, because macOS will only present a certificate from a keychain-resident key. K8Secret never touches your login keychain: it creates a throwaway keychain in the temp directory, with a random name and password, that is never added to your keychain search list and is deleted when the app quits. **You are never asked for a keychain password.**
+Client-certificate clusters need a keychain, because macOS will only present a certificate from a keychain-resident key. Lanternhex never touches your login keychain: it creates a throwaway keychain in the temp directory, with a random name and password, that is never added to your keychain search list and is deleted when the app quits. **You are never asked for a keychain password.**
 
 ---
 
 ## Building from source
 
 ```bash
-git clone https://github.com/jai-bhardwaj/k8secret.git
-cd k8secret/macos
+git clone https://github.com/jai-bhardwaj/lanternhex.git
+cd lanternhex/macos
 swift build -c release
 swift test          # unit tests
 ```
 
-The binary lands at `.build/arm64-apple-macosx/release/K8Secret`. To produce a runnable `.app` bundle, copy the binary into `build/K8Secret.app/Contents/MacOS/k8secret` and ad-hoc sign:
+The binary lands at `.build/arm64-apple-macosx/release/K8Secret`. To produce a runnable `.app` bundle, copy the binary into `build/Lanternhex.app/Contents/MacOS/k8secret` and ad-hoc sign:
 
 ```bash
-codesign --force --sign - build/K8Secret.app
+codesign --force --sign - build/Lanternhex.app
 ```
 
 A complete release pipeline (DMG creation, version bump, GitHub release upload via `gh` CLI) is in [`macos/release/publish.sh`](macos/release/publish.sh). The public installer + manifest live at the repo root in [`release/`](release/) so they're shared across future platforms.
@@ -144,11 +158,11 @@ A complete release pipeline (DMG creation, version bump, GitHub release upload v
 
 ## Auto-updates
 
-K8Secret checks `latest.json` on launch and shows an in-app banner when a new version is available. Updates apply with a single click — the app downloads the DMG, verifies it, swaps `K8Secret.app` in `/Applications`, and relaunches.
+Lanternhex checks `latest.json` on launch and shows an in-app banner when a new version is available. Updates apply with a single click — the app downloads the DMG, verifies it, swaps the app in `/Applications`, and relaunches. A copy that was updated from 0.7.2 or older keeps its old file name, `K8Secret.app`; use that name in the commands on this page.
 
 Before anything is mounted or installed, the updater:
 
-1. requires the download URL to be **HTTPS and a release file of this project** on github.com, `jai-bhardwaj/k8secret` (the manifest is remote data, so its `url` is treated as untrusted input),
+1. requires the download URL to be **HTTPS and a release file of this project** on github.com, `jai-bhardwaj/lanternhex` or its old address `jai-bhardwaj/k8secret` (the manifest is remote data, so its `url` is treated as untrusted input),
 2. requires the manifest to publish a **SHA-256**, and refuses the update if it's missing,
 3. **verifies the downloaded DMG against that digest** and aborts on any mismatch.
 
@@ -189,7 +203,7 @@ The repo also contains an older Go/Wails prototype at the root and in `desktop/`
 
 ## Privacy
 
-K8Secret runs entirely on your machine. The only outbound network calls are:
+Lanternhex runs entirely on your machine. The only outbound network calls are:
 
 1. **Your Kubernetes API servers** (whatever's in your kubeconfig)
 2. **`raw.githubusercontent.com`** — to check for app updates (one small JSON fetch on launch)
@@ -216,11 +230,17 @@ A `.env` file you export is plain text on disk, readable by your user account on
 
 ### Known faults
 
-- **Secrets with a binary value** (a keystore, for example): do not edit, export or import them with K8Secret. It writes a text such as `<binary — 128 bytes>` in place of the real data.
+- **Secrets with a binary value** (a keystore, for example): do not edit, export or import them with Lanternhex. It writes a text such as `<binary — 128 bytes>` in place of the real data.
 - **The YAML tab marked "Values redacted"** can still show a secret's values, inside the `kubectl.kubernetes.io/last-applied-configuration` annotation that `kubectl apply` adds.
 - A copied value can reach your other Apple devices through Universal Clipboard.
 - The app is ad-hoc signed and **not notarized**, and the release manifest is not signed: the checksum protects against a damaged or swapped download, not against someone who can change this repo.
 - Secret values are held in memory as ordinary Swift strings, so they can reach swap.
+
+---
+
+## Trademarks
+
+Kubernetes® is a registered trademark of The Linux Foundation in the United States and other countries. Lanternhex is an independent product. It is not made, endorsed or supported by The Linux Foundation, the CNCF or the Kubernetes project.
 
 ---
 

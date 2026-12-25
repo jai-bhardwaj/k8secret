@@ -114,7 +114,7 @@ final class TLSIntegrationTests: XCTestCase {
             XCTFail("connected to a server whose certificate does not chain to the configured CA")
         } catch {
             let message = error.localizedDescription
-            XCTAssertTrue(message.contains("K8Secret closed the connection"),
+            XCTAssertTrue(message.contains("\(AppConstants.appName) closed the connection"),
                           "the error should name us as the one refusing, got: \(message)")
             XCTAssertTrue(message.contains("certificate-authority-data"),
                           "the error should point at the setting to check, got: \(message)")

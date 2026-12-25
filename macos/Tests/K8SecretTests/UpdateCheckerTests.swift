@@ -93,6 +93,25 @@ final class UpdateCheckerTests: XCTestCase {
         )
     }
 
+    /// 0.7.2 installs a release only from the project's old address. While people
+    /// still run it, the manifest must keep that address, whatever GitHub calls
+    /// the project now.
+    func testShippedManifestStillSuitsVersion072() throws {
+        let release = try JSONDecoder().decode(
+            AppRelease.self,
+            from: try Data(contentsOf: Self.shippedManifestURL)
+        )
+        XCTAssertNotNil(release.url.range(
+            of: #"^https://github\.com/jai-bhardwaj/k8secret/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.dmg$"#,
+            options: .regularExpression), release.url)
+    }
+
+    func testTheTrademarkNoticeNamesTheApp() {
+        XCTAssertTrue(AppConstants.trademarkNotice.contains("Kubernetes® is a registered trademark of The Linux Foundation"))
+        XCTAssertTrue(AppConstants.trademarkNotice.contains("\(AppConstants.appName) is an independent product"))
+        XCTAssertEqual(K8SecretApp.aboutCredits.string, AppConstants.trademarkNotice)
+    }
+
     func testShippedManifestURLIsAReleaseOfThisProject() throws {
         let release = try JSONDecoder().decode(
             AppRelease.self,

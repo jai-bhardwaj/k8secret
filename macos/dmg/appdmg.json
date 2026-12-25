@@ -1,5 +1,5 @@
 {
-  "title": "K8Secret",
+  "title": "Lanternhex",
   "background": "background.png",
   "window": {
     "size": {
@@ -8,7 +8,7 @@
     }
   },
   "contents": [
-    { "x": 165, "y": 255, "type": "file", "path": "../../build/K8Secret.app" },
+    { "x": 165, "y": 255, "type": "file", "path": "../../build/Lanternhex.app" },
     { "x": 495, "y": 255, "type": "link", "path": "/Applications" }
   ],
   "icon-size": 80,

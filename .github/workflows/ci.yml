@@ -90,6 +90,8 @@ jobs:
             exit 1
           fi
 
+          # The old project name, on purpose: 0.7.2 refuses any other address,
+          # and GitHub forwards it to jai-bhardwaj/lanternhex.
           case "$URL" in
             https://github.com/jai-bhardwaj/k8secret/releases/download/*) ;;
             *) echo "::error file=$MANIFEST::download URL is not a trusted release URL: $URL"; exit 1 ;;
@@ -114,4 +116,5 @@ jobs:
       - name: shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y shellcheck
-          shellcheck --severity=warning release/install.sh macos/release/publish.sh macos/scripts/tls-lab.sh
+          shellcheck --severity=warning release/install.sh macos/release/publish.sh macos/scripts/tls-lab.sh macos/scripts/update-lab.sh \
+            macos/release/render-cask.sh
