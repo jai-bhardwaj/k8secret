@@ -42,15 +42,15 @@ CPU and memory per pod with the ratio against its requests, restart counts, plac
 
 ### Secrets — covered until you ask
 
-Opaque secrets decode into plain key/value pairs, **masked by default** and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers that respect the mark skip it — and clears it after 45 seconds.
+Opaque secrets decode into plain key/value pairs, **masked by default** and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers that respect the mark skip it — and clears it after 45 seconds. A copy made with the button stays on this Mac. Binary values, such as a keystore, are shown as binary and can't be edited or overwritten here.
 
-Edits are staged and applied as a **single atomic merge-patch**, conditional on the `resourceVersion` the secret was read at: either every change lands or none does, and if someone else edited it meanwhile you get a conflict instead of silently clobbering their work. Bulk import from `.env` or JSON, and export the same way.
+Edits are staged and applied as a **single atomic merge-patch**, conditional on the `resourceVersion` the secret was read at: either every change lands or none does, and if someone else edited it meanwhile you get a conflict instead of silently clobbering their work. Bulk import from `.env` or JSON, and export the same way; an export leaves binary values out and says so.
 
 ![Secrets](docs/screenshots/secrets.png)
 
 ### YAML — the live manifest, a tab away
 
-Every resource shows what the API server actually returns, with `managedFields` dropped the way kubectl drops it. Secret values are hidden here, with one known gap (see [Known faults](#known-faults)): base64 is not encryption, and opening a tab is not asking to see them.
+Every resource shows what the API server actually returns, with `managedFields` dropped the way kubectl drops it. Secret values are hidden here, also in the copy that `kubectl apply` leaves in an annotation: base64 is not encryption, and opening a tab is not asking to see them.
 
 ![YAML](docs/screenshots/yaml.png)
 
@@ -129,6 +129,7 @@ If that tradeoff isn't acceptable for your environment, build from source.
 
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
 - A working `~/.kube/config` with at least one context
+- No cluster-wide rights: a login that may work in only one namespace connects there, to the namespace of its context. A list it may not read says so
 - `kubectl` if you want port-forwarding (Lanternhex looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
 
 Lanternhex reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open Lanternhex from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/Lanternhex.app/Contents/MacOS/k8secret`. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
@@ -230,9 +231,7 @@ A `.env` file you export is plain text on disk, readable by your user account on
 
 ### Known faults
 
-- **Secrets with a binary value** (a keystore, for example): do not edit, export or import them with Lanternhex. It writes a text such as `<binary — 128 bytes>` in place of the real data.
-- **The YAML tab marked "Values redacted"** can still show a secret's values, inside the `kubectl.kubernetes.io/last-applied-configuration` annotation that `kubectl apply` adds.
-- A copied value can reach your other Apple devices through Universal Clipboard.
+- Text you select by hand and copy with ⌘C is an ordinary macOS copy: it is not cleared, and it can reach your other Apple devices through Universal Clipboard. Use the copy button for secret values.
 - The app is ad-hoc signed and **not notarized**, and the release manifest is not signed: the checksum protects against a damaged or swapped download, not against someone who can change this repo.
 - Secret values are held in memory as ordinary Swift strings, so they can reach swap.
 
