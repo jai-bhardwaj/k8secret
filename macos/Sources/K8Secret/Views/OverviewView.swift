@@ -103,7 +103,7 @@ struct OverviewView: View {
     /// Why health is unknown, in one sentence; nil when it is known.
     private var unknownReason: String? {
         guard !state.overviewHealthKnown else { return nil }
-        guard state.overviewLoaded else { return "Reading deployments and pods across every namespace…" }
+        guard state.overviewLoaded else { return "Reading deployments and pods \(state.namespaceListRefused ? "in \(state.namespaceScopeName)" : "across every namespace")…" }
         switch (state.overviewDeploymentsError, state.overviewPodsError) {
         case let (d?, p?) where d == p:
             return "Couldn't read deployments or pods — \(d)."
@@ -210,7 +210,7 @@ struct OverviewView: View {
                     statLink(help: "Choose a namespace") {
                         state.namespaceMenuOpen = true
                     } card: {
-                        StatCard(label: "Namespaces", value: "\(state.namespaces.count)")
+                        StatCard(label: "Namespaces", value: state.namespaceListRefused ? "—" : "\(state.namespaces.count)")
                     }
                     StatCard(label: "Kubernetes", value: state.k8sVersion.isEmpty ? "—" : state.k8sVersion, mono: true)
                     StatCard(label: "Port forwards",
