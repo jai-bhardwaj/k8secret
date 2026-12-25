@@ -10,7 +10,7 @@ struct CronJobsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "CronJobs",
-            subtitle: "\(state.cronJobs.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .cronjobs),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter cronjobs…", text: $state.cronJobSearch)
         List(state.filteredCronJobs) { cj in
@@ -26,6 +26,9 @@ struct CronJobsListView: View {
         .overlay {
             if state.isInitialLoad {
                 ProgressView()
+            } else if let reason = state.listFailure(for: .cronjobs) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read CronJobs",
+                          message: "In \(state.namespaceScopeName): \(reason).")
             } else if state.cronJobs.isEmpty {
                 EmptyPane(icon: "clock", title: "No CronJobs",
                           message: state.allNamespaces ? "No cronjobs in any namespace." : "No cronjobs in this namespace.")

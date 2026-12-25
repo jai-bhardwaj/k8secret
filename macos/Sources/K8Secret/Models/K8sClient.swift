@@ -54,10 +54,19 @@ enum K8sError: LocalizedError {
         case .jobStartUnanswered: return "No answer; check the jobs list before trying again."
         case .configParse(let msg): return "Config parse error: \(msg)"
         case .authFailed(let msg): return "Auth failed: \(msg)"
-        case .requestFailed(let code, let msg): return "HTTP \(code): \(msg)"
+        case .requestFailed(let code, let msg): return "HTTP \(code): \(Self.readable(msg))"
         case .networkError(let msg): return msg
         case .parseError(let msg): return "Parse error: \(msg)"
         }
+    }
+}
+
+extension K8sError {
+    /// Kubernetes answers with a Status object. Its message is the part a person
+    /// can use; the rest pushed it off the end of the toast.
+    static func readable(_ body: String) -> String {
+        let status = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        return status?["message"] as? String ?? body
     }
 }
 

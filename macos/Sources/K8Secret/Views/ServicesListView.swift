@@ -53,7 +53,7 @@ struct ServicesListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Services",
-            subtitle: "\(state.services.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .services),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter services…", text: $state.serviceSearch)
         ListColumnHeader(columns: [("Name", nil), ("Cluster IP", 92), ("Ports", 62)])
@@ -68,7 +68,10 @@ struct ServicesListView: View {
         }
         .vnextKeyboardSelection(items: state.filteredServices, selection: $state.selectedService)
         .overlay {
-            if state.services.isEmpty {
+            if let reason = state.listFailure(for: .services) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Services",
+                          message: "In \(state.namespaceScopeName): \(reason).")
+            } else if state.services.isEmpty {
                 // An empty namespace is a dead end unless it says where to go
                 // next. A fresh install lands on `default`, which on most
                 // clusters holds nothing, so this was the first screen many

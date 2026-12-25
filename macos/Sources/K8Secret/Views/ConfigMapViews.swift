@@ -12,10 +12,10 @@ struct ConfigMapsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "ConfigMaps",
-            subtitle: "\(state.configMaps.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .configmaps),
             changeScope: { state.namespaceMenuOpen = true }) {
             // The prototype's "+ New" — only when a namespace is scoped.
-            if !state.allNamespaces, state.selectedNamespace != nil {
+            if !state.allNamespaces, state.selectedNamespace != nil, state.listFailure(for: .configmaps) == nil {
                 Button("+ New") { creatingNew = true }
                     .buttonStyle(Theme.SoftPill())
                     .tip("Create an empty configmap in this namespace")
@@ -57,6 +57,9 @@ struct ConfigMapsListView: View {
         .overlay {
             if state.isInitialLoad {
                 ProgressView()
+            } else if let reason = state.listFailure(for: .configmaps) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read ConfigMaps",
+                          message: "In \(state.namespaceScopeName): \(reason).")
             } else if state.configMaps.isEmpty {
                 EmptyPane(icon: "slider.horizontal.3", title: "No ConfigMaps",
                           message: state.allNamespaces ? "No configmaps in any namespace." : "No configmaps in this namespace.")

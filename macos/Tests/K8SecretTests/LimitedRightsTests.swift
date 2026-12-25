@@ -45,6 +45,80 @@ final class LimitedRightsTests: FakeClusterTestCase {
         XCTAssertTrue(state.overviewHealthKnown)
     }
 
+    /// "No Deployments" is a claim about the namespace; a refused list is not.
+    func testARefusedListIsNotShownAsEmpty() async throws {
+        let cluster = try fake { method, path in
+            path == "/version" || path.hasSuffix("/namespaces/shop/secrets")
+                ? FakeCluster.openCluster(method, path) : FakeCluster.forbidden
+        }
+        try useContexts([("limited", cluster.server, "shop")])
+        let state = AppState()
+        await state.connect()
+        XCTAssertNil(state.toastMessage, "the preselected list is not on screen, so its failure is not news")
+
+        for type in ResourceType.allCases {
+            await state.selectDestination(.resource(type))
+            await state.loadResourcesForCurrentType(restartWatch: false)
+            if type == .secrets {
+                XCTAssertNil(state.listFailure(for: type))
+                XCTAssertEqual(state.listSubtitle(for: type), "0 in shop")
+            } else {
+                XCTAssertEqual(state.listFailure(for: type), "permission denied (403)", type.rawValue)
+                XCTAssertEqual(state.listSubtitle(for: type), "not readable in shop", type.rawValue)
+                XCTAssertNil(state.sidebarCount(for: type), type.rawValue)
+            }
+            XCTAssertNil(state.toastMessage, "the pane says it already")
+        }
+        state.stopDestinationPolling()
+        state.stopMetricsPolling()
+    }
+
+    /// Rows of the namespace just left must not stand under the next one's name.
+    func testRowsOfAReadableNamespaceDoNotStayInARefusedOne() async throws {
+        let cluster = try limited(to: "shop")
+        try useContexts([("limited", cluster.server, "shop")])
+        let state = AppState()
+        await state.connect()
+        await state.selectDestination(.resource(.deployments))
+        await state.loadResourcesForCurrentType(restartWatch: false)
+        XCTAssertEqual(state.deployments.map(\.name), ["web-shop"])
+
+        await state.openNamespace(named: "bank")
+        XCTAssertEqual(state.deployments.count, 0)
+        XCTAssertEqual(state.listFailure(for: .deployments), "permission denied (403)")
+        await state.openNamespace(named: "shop")
+        XCTAssertNil(state.listFailure(for: .deployments))
+        XCTAssertEqual(state.deployments.map(\.name), ["web-shop"])
+        state.stopDestinationPolling()
+        state.stopMetricsPolling()
+    }
+
+    /// A refresh that fails keeps the rows, and says so in words, not JSON.
+    func testAFailedRefreshKeepsTheRowsAndSaysSo() async throws {
+        nonisolated(unsafe) var broken = false
+        let cluster = try fake { method, path in
+            path.hasSuffix("/deployments") && broken ? FakeCluster.forbidden
+                : path.hasSuffix("/deployments") ? .json(200, FakeCluster.list([FakeCluster.deployment("web", in: "shop")]))
+                : FakeCluster.openCluster(method, path)
+        }
+        try useContexts([("open", cluster.server, "shop")])
+        let state = AppState()
+        await state.connect()
+        await state.selectDestination(.resource(.deployments))
+        await state.loadResourcesForCurrentType(restartWatch: false)
+        broken = true
+        await state.loadResourcesForCurrentType(restartWatch: false)
+        XCTAssertEqual(state.deployments.map(\.name), ["web"])
+        XCTAssertNil(state.listFailure(for: .deployments))
+        XCTAssertEqual(state.toastMessage,
+                       "Couldn't refresh Deployments: permission denied (403). This is the last list that was read.")
+        let status = #"{"kind":"Status","apiVersion":"v1","message":"pods is forbidden"}"#
+        XCTAssertEqual(K8sError.requestFailed(403, status).localizedDescription, "HTTP 403: pods is forbidden")
+        XCTAssertEqual(K8sError.requestFailed(502, "Bad gateway").localizedDescription, "HTTP 502: Bad gateway")
+        state.stopDestinationPolling()
+        state.stopMetricsPolling()
+    }
+
     func testUsesDefaultWhenTheContextNamesNoNamespace() async throws {
         let cluster = try limited(to: "default")
         try useContexts([("limited", cluster.server, nil)])

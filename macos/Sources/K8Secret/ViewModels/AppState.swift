@@ -142,6 +142,37 @@ final class AppState {
         "\(context)|\(allNamespaces ? "*" : (selectedNamespace?.name ?? "—"))"
     }
 
+    /// Why a list could not be read, and for which scope. Without it a refused
+    /// list looked like an empty one: "No Deployments" where there were six.
+    private struct ListFailure { let scope: String; let reason: String }
+    private var listFailures: [ResourceType: ListFailure] = [:]
+
+    /// The reason to show in place of the list; nil when there are rows to show
+    /// or the read was fine.
+    func listFailure(for type: ResourceType) -> String? {
+        guard let failure = listFailures[type], failure.scope == currentScopeKey,
+              loadedCount(for: type) == 0 else { return nil }
+        return failure.reason
+    }
+
+    /// "12 in payments", or no number at all when the list could not be read.
+    func listSubtitle(for type: ResourceType) -> String {
+        let place = allNamespaces ? "across all namespaces" : "in " + (selectedNamespace?.name ?? "—")
+        return listFailure(for: type) == nil ? "\(loadedCount(for: type)) \(place)" : "not readable \(place)"
+    }
+
+    private func emptyList(_ type: ResourceType) {
+        switch type {
+        case .secrets: secrets = []
+        case .deployments: deployments = []
+        case .pods: pods = []
+        case .services: services = []
+        case .configmaps: configMaps = []
+        case .cronjobs: cronJobs = []
+        case .ingresses: ingresses = []
+        }
+    }
+
     /// Counts for every rail item in the current scope, so the rail is
     /// complete rather than filling in as you visit each list.
     var sidebarCounts: [ResourceType: Int] = [:]
@@ -192,6 +223,7 @@ final class AppState {
             guard type != onScreen, let list else { return }
             assign(list)
             listScopeStamp[type] = scope
+            listFailures[type] = nil
         }
         prefill(.secrets, sec) { self.secrets = $0 }
         prefill(.deployments, dep) { self.deployments = $0 }
@@ -216,7 +248,7 @@ final class AppState {
         return nil
     }
 
-    private func loadedCount(for type: ResourceType) -> Int? {
+    private func loadedCount(for type: ResourceType) -> Int {
         switch type {
         case .deployments: return deployments.count
         case .pods: return pods.count
@@ -1109,26 +1141,39 @@ final class AppState {
             attempt == connectAttempt
                 && (wasAll ? allNamespaces : (!allNamespaces && selectedNamespace?.name == ns.name))
         }
-        /// A read broken off by a cluster switch is not news to the user.
-        func report(_ message: String) {
-            if attempt == connectAttempt { showToast(message, isError: true) }
+        // Taken now: the user may open another screen before the answer is here.
+        let type = selectedResourceType, scope = currentScopeKey
+        /// A read broken off by a switch, or by leaving, is not news to the user.
+        /// The pane says why there is no list; a message is only needed when
+        /// rows from an earlier read are still on screen.
+        func failed(_ error: Error) {
+            guard stillCurrent(), !Task.isCancelled else { return }
+            // Rows of the namespace just left must not stand under this one's name.
+            if listScopeStamp[type] != scope { emptyList(type) }
+            let reason = Self.shortReason(error)
+            listFailures[type] = ListFailure(scope: scope, reason: reason)
+            if loadedCount(for: type) > 0 {
+                showToast("Couldn't refresh \(type.rawValue): \(reason). This is the last list that was read.",
+                          isError: true)
+            }
         }
         /// Stamp the freshly-loaded list with the scope it belongs to.
         func stamp() {
-            listScopeStamp[selectedResourceType] = currentScopeKey
+            listScopeStamp[type] = scope
+            listFailures[type] = nil
         }
-        switch selectedResourceType {
+        switch type {
         case .secrets:
             loadingSecrets = true
             do { let listed = try await listScoped { [client] in try await client.listSecrets(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.secrets, listed); stamp() } }
-            catch { report("Failed to load secrets: \(error.localizedDescription)") }
+            catch { failed(error) }
             loadingSecrets = false
         case .deployments:
             loadingDeployments = true
             do { let listed = try await listScoped { [client] in try await client.listDeployments(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.deployments, listed); stamp() } }
-            catch { report("Failed to load deployments: \(error.localizedDescription)") }
+            catch { failed(error) }
             loadingDeployments = false
         case .pods:
             loadingPods = true
@@ -1148,7 +1193,7 @@ final class AppState {
                     }
                     if stillCurrent() { setIfChanged(\.podMetrics, merged) }
                 }
-                catch { report("Failed to load pods: \(error.localizedDescription)") }
+                catch { failed(error) }
                 loadingPods = false
             } else {
                 do {
@@ -1161,7 +1206,7 @@ final class AppState {
                         setIfChanged(\.podMetrics, Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) }))
                     }
                 }
-                catch { report("Failed to load pods: \(error.localizedDescription)") }
+                catch { failed(error) }
                 loadingPods = false
                 // A manual refresh re-lists, but the watch is already delivering
                 // changes — restarting it would drop the stream and re-list again.
@@ -1172,19 +1217,19 @@ final class AppState {
             loadingServices = true
             do { let listed = try await listScoped { [client] in try await client.listServices(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.services, listed); stamp() } }
-            catch { report("Failed to load services: \(error.localizedDescription)") }
+            catch { failed(error) }
             loadingServices = false
         case .configmaps:
             loadingConfigMaps = true
             do { let listed = try await listScoped { [client] in try await client.listConfigMaps(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.configMaps, listed); stamp() } }
-            catch { report("Failed to load configmaps: \(error.localizedDescription)") }
+            catch { failed(error) }
             loadingConfigMaps = false
         case .cronjobs:
             loadingCronJobs = true
             do { let listed = try await listScoped { [client] in try await client.listCronJobs(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.cronJobs, listed); stamp() } }
-            catch { report("Failed to load cronjobs: \(error.localizedDescription)") }
+            catch { failed(error) }
             // Run history rides along: recent Jobs, matched to owners in the view.
             if let runs = try? await listScoped({ [client] in try await client.listJobs(namespace: $0) }),
                stillCurrent() {
@@ -1195,7 +1240,7 @@ final class AppState {
             loadingIngresses = true
             do { let listed = try await listScoped { [client] in try await client.listIngresses(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.ingresses, listed); stamp() } }
-            catch { report("Failed to load ingresses: \(error.localizedDescription)") }
+            catch { failed(error) }
             loadingIngresses = false
         }
     }

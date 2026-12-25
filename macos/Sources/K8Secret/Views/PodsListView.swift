@@ -53,7 +53,7 @@ struct PodsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Pods",
-            subtitle: "\(state.pods.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .pods),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter pods…", text: $state.podSearch)
         if state.podsUnhealthyOnly {
@@ -79,7 +79,10 @@ struct PodsListView: View {
         }
         .vnextKeyboardSelection(items: state.filteredPods, selection: $state.selectedPod)
         .overlay {
-            if state.pods.isEmpty {
+            if let reason = state.listFailure(for: .pods) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Pods",
+                          message: "In \(state.namespaceScopeName): \(reason).")
+            } else if state.pods.isEmpty {
                 // An empty namespace is a dead end unless it says where to go
                 // next. A fresh install lands on `default`, which on most
                 // clusters holds nothing, so this was the first screen many

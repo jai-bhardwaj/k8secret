@@ -53,7 +53,7 @@ struct DeploymentsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Deployments",
-            subtitle: "\(state.deployments.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .deployments),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter deployments…", text: $state.deploymentSearch)
         List(state.filteredDeployments) { dep in
@@ -67,7 +67,10 @@ struct DeploymentsListView: View {
         }
         .vnextKeyboardSelection(items: state.filteredDeployments, selection: $state.selectedDeployment)
         .overlay {
-            if state.deployments.isEmpty {
+            if let reason = state.listFailure(for: .deployments) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Deployments",
+                          message: "In \(state.namespaceScopeName): \(reason).")
+            } else if state.deployments.isEmpty {
                 // An empty namespace is a dead end unless it says where to go
                 // next. A fresh install lands on `default`, which on most
                 // clusters holds nothing, so this was the first screen many

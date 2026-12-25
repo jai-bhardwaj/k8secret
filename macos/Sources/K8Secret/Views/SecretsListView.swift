@@ -53,7 +53,7 @@ struct SecretsListView: View {
         return VStack(spacing: 0) {
         PaneHeader(
             title: "Secrets",
-            subtitle: "\(state.secrets.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .secrets),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter secrets…", text: $state.secretSearch)
         ListColumnHeader(columns: [("Name", nil), ("Keys", 46), ("Age", 44)])
@@ -68,7 +68,10 @@ struct SecretsListView: View {
         }
         .vnextKeyboardSelection(items: state.filteredSecrets, selection: $state.selectedSecret)
         .overlay {
-            if state.secrets.isEmpty {
+            if let reason = state.listFailure(for: .secrets) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Secrets",
+                          message: "In \(state.namespaceScopeName): \(reason).")
+            } else if state.secrets.isEmpty {
                 EmptyPane(icon: "lock.slash", title: "No Secrets",
                            message: state.allNamespaces
                                ? "Nothing in any namespace. Pick a different resource type in the sidebar."
