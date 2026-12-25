@@ -48,8 +48,8 @@
          cluster; it keeps hostname verification on with an explicit SSL policy;
          it refuses the connection outright if a configured CA cannot be parsed,
          rather than falling back; and insecure-skip-tls-verify only relaxes
-         anything when the user has written it in their own kubeconfig. The TLS
-         floor ATS would have enforced is set on the session directly.
+         anything when the user has written it in their own kubeconfig. Plain
+         http:// is refused for every host but this Mac, by PlaintextRule.
 
          The narrower NSExceptionDomains cannot be used: the domains are the
          user's clusters, and they are not known when this file is written. -->

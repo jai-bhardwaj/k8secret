@@ -260,7 +260,7 @@ gh release create "$TAG" "$DMG_PATH" \
 curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash
 \`\`\`
 
-Or download the DMG directly above. The app is ad-hoc signed — the installer strips the quarantine bit so Gatekeeper won't prompt." \
+Or download the DMG directly above. The app is ad-hoc signed and not notarized — the installer strips the quarantine bit so Gatekeeper won't prompt." \
     >/dev/null
 
 ok "Release v${VERSION} published"

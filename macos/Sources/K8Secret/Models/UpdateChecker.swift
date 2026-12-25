@@ -66,7 +66,7 @@ final class UpdateChecker {
         do {
             var request = URLRequest(url: manifestURL)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await PrivateNetworking.session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 error = "Failed to fetch update info"
                 return
@@ -97,11 +97,9 @@ final class UpdateChecker {
         }
 
         // The manifest is remote data, so its URL is untrusted input: HTTPS only,
-        // and only a host that publishes our releases.
-        guard url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased(),
-              AppConstants.releaseDownloadHosts.contains(host) else {
-            return .refused("Refusing update: download URL is not a trusted HTTPS release URL.")
+        // and only a file attached to a release of this project.
+        guard isOurRelease(url) else {
+            return .refused("Refusing update: download URL is not a trusted HTTPS release URL of this project.")
         }
 
         // Without a published digest there is nothing to verify the payload against.
@@ -113,6 +111,30 @@ final class UpdateChecker {
         }
 
         return .allowed(url: url, sha256: digest)
+    }
+
+    /// `https://github.com/jai-bhardwaj/k8secret/releases/download/<tag>/<file>.dmg`
+    /// and nothing else. Anyone can publish a release on github.com, so the host
+    /// alone says nothing about who made the file.
+    nonisolated static func isOurRelease(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              parts.host?.lowercased() == "github.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil else { return false }
+
+        // Compared piece by piece in the encoded form, so that "..", "%2e%2e"
+        // and "%2F" cannot walk out of the project after the check.
+        let path = parts.percentEncodedPath
+        guard path.hasPrefix(AppConstants.releaseDownloadPath) else { return false }
+        let rest = path.dropFirst(AppConstants.releaseDownloadPath.count)
+            .split(separator: "/", omittingEmptySubsequences: false)
+        let plain = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_")
+        return rest.count == 2
+            && rest.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".."
+                && $0.unicodeScalars.allSatisfy(plain.contains) }
+            && rest[1].hasSuffix(".dmg")
     }
 
     func downloadAndInstall() async {
@@ -140,7 +162,7 @@ final class UpdateChecker {
                 }
             }
 
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+            let session = URLSession(configuration: PrivateNetworking.configuration(), delegate: delegate, delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
             let (tempURL, response) = try await session.download(from: url)
 

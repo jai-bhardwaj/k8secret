@@ -25,8 +25,11 @@ final class KubeConfigTests: XCTestCase {
     }
 
     private func load(_ paths: [String]) throws -> KubeConfig {
+        // Put back what was there. Leaving it unset sends every later test in this
+        // process to the developer's own ~/.kube/config.
+        let before = ProcessInfo.processInfo.environment["KUBECONFIG"]
+        defer { if let before { setenv("KUBECONFIG", before, 1) } else { unsetenv("KUBECONFIG") } }
         setenv("KUBECONFIG", paths.joined(separator: ":"), 1)
-        defer { unsetenv("KUBECONFIG") }
         return try KubeConfig.load()
     }
 
