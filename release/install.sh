@@ -12,6 +12,9 @@
 set -euo pipefail
 
 APP_NAME="K8Secret"
+# The program inside the app (CFBundleExecutable). pgrep looks at capitals, so
+# this is not the same as APP_NAME.
+PROCESS_NAME="k8secret"
 INSTALL_DIR="/Applications"
 MANIFEST_URL="https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/latest.json"
 
@@ -67,11 +70,24 @@ if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
 fi
 echo "✓ Checksum verified"
 
-# Quit running instance, if any
-if pgrep -x "$APP_NAME" >/dev/null; then
+# Ask a running copy to quit, and wait for it. Replacing the file under a running
+# app would leave the old version working, and `open` would only bring it forward.
+# It is never forced: it may hold edits that are not saved.
+is_running() { pgrep -U "$(id -u)" -x "$PROCESS_NAME" >/dev/null; }
+if is_running; then
     echo "Quitting running $APP_NAME..."
-    osascript -e "tell application \"$APP_NAME\" to quit" 2>/dev/null || true
-    sleep 1
+    # "ignoring application responses": a dialog in the app must not block us here.
+    osascript -e "ignoring application responses" \
+              -e "tell application \"$APP_NAME\" to quit" \
+              -e "end ignoring" >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+        is_running || break
+        sleep 0.5
+    done
+    if is_running; then
+        echo "$APP_NAME is still open. Quit $APP_NAME and run this again. Nothing was changed." >&2
+        exit 1
+    fi
 fi
 
 # Mount (DMG checksum verification left on)

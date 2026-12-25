@@ -150,6 +150,21 @@ final class NothingOnDiskTests: XCTestCase {
         }
     }
 
+    /// The installer looks for a running copy by program name, capitals included.
+    /// With the wrong name it replaced the file and left the old version running.
+    func testTheInstallerLooksForTheRealProgramName() throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: repo.appendingPathComponent("macos/release/Info.plist.template")),
+            format: nil) as? [String: Any])
+        let program = try XCTUnwrap(plist["CFBundleExecutable"] as? String)
+        let installer = try String(contentsOf: repo.appendingPathComponent("release/install.sh"), encoding: .utf8)
+        XCTAssertTrue(installer.contains("\nPROCESS_NAME=\"\(program)\"\n"))
+        XCTAssertTrue(installer.contains("-x \"$PROCESS_NAME\""))
+    }
+
     // MARK: - Old data
 
     func testDeletesTheOldStoresAndNothingElse() throws {
