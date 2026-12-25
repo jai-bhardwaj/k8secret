@@ -183,7 +183,11 @@ struct CronJobDetailView: View {
             StatCard(label: "Schedule", value: cj.schedule, mono: true)
             StatCard(label: "Last run", value: cj.lastRun,
                      valueColor: cj.lastRunSucceeded ? nil : Theme.bad)
-            StatCard(label: "Next run", value: cj.suspended ? "—" : cj.nextRunLabel, mono: true)
+            // The zone is said when it is our assumption, not the cluster's word.
+            StatCard(label: "Next run", value: cj.nextRunLabel,
+                     suffix: cj.timeZone == nil && cj.nextRunLabel != "—" ? " UTC" : nil, mono: true)
+                .tip(cj.timeZone.map { "The schedule is in \($0) time" }
+                     ?? "The cron job names no time zone, so its schedule is read as UTC")
             StatCard(label: "Active now", value: "\(cj.active)")
             StatCard(label: "Age", value: cj.age)
         }

@@ -282,6 +282,8 @@ struct K8sCronJob: Identifiable, Hashable {
     let lastScheduleTime: Date?
     let lastSuccessfulTime: Date?
     let createdAt: Date
+    /// spec.timeZone; nil when the cron job names none.
+    var timeZone: String? = nil
 
     var age: String { formatAge(createdAt) }
     var lastRun: String { lastScheduleTime.map { formatAge($0) + " ago" } ?? "never" }
@@ -391,40 +393,82 @@ struct K8sJob: Identifiable, Hashable {
 }
 
 extension K8sCronJob {
-    /// Next scheduled run for standard 5-field cron specs (numbers, lists,
-    /// */n steps, *); nil when suspended or the spec is beyond this parser.
-    var nextRun: Date? {
-        guard !suspended else { return nil }
-        let fields = schedule.split(separator: " ").map(String.init)
-        guard fields.count == 5 else { return nil }
-        func matches(_ field: String, _ value: Int) -> Bool {
-            if field == "*" { return true }
-            for part in field.split(separator: ",").map(String.init) {
-                if part.hasPrefix("*/"), let step = Int(part.dropFirst(2)), step > 0 {
-                    if value % step == 0 { return true }
-                } else if let n = Int(part), n == value {
-                    return true
-                } else if part.contains("-") {
-                    let ends = part.split(separator: "-").compactMap { Int($0) }
-                    if ends.count == 2, value >= ends[0], value <= ends[1] { return true }
-                }
-            }
-            return false
-        }
-        var date = Calendar.current.date(bySetting: .second, value: 0, of: Date()) ?? Date()
-        let cal = Calendar.current
-        for _ in 0..<(60 * 24 * 366) {
-            date = cal.date(byAdding: .minute, value: 1, to: date) ?? date
+    /// The zone the schedule is written in: the cron job's own, else UTC, which
+    /// is what the controller runs in on nearly every cluster. Never the Mac's.
+    /// nil when the cluster names a zone this Mac doesn't know.
+    var scheduleZone: TimeZone? {
+        guard let timeZone, !timeZone.isEmpty else { return TimeZone(identifier: "UTC") }
+        return TimeZone(identifier: timeZone)
+    }
+
+    /// Next scheduled run, by the rules Kubernetes' own parser uses; nil when
+    /// suspended or when the schedule can't be read here.
+    var nextRun: Date? { nextRun(after: Date()) }
+
+    func nextRun(after now: Date) -> Date? {
+        guard !suspended, let zone = scheduleZone else { return nil }
+        let short = ["@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *",
+                     "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *",
+                     "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"]
+        let fields = (short[schedule] ?? schedule).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard fields.count == 5,
+              let minutes = Self.values(fields[0], 0...59), let hours = Self.values(fields[1], 0...23),
+              let days = Self.values(fields[2], 1...31),
+              let months = Self.values(fields[3], 1...12, names: ["jan", "feb", "mar", "apr", "may", "jun",
+                                                                 "jul", "aug", "sep", "oct", "nov", "dec"]),
+              let weekdays = Self.values(fields[4], 0...6, names: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"])
+        else { return nil }
+        // A day of the month and a weekday together mean either of them.
+        let bothDays = !["*", "?"].contains(fields[2]) && !["*", "?"].contains(fields[4])
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        guard var date = cal.dateInterval(of: .minute, for: now)?.end,
+              let limit = cal.date(byAdding: .year, value: 5, to: now) else { return nil }
+        while date < limit {
             let c = cal.dateComponents([.minute, .hour, .day, .month, .weekday], from: date)
-            if matches(fields[0], c.minute ?? 0),
-               matches(fields[1], c.hour ?? 0),
-               matches(fields[2], c.day ?? 1),
-               matches(fields[3], c.month ?? 1),
-               matches(fields[4], (c.weekday ?? 1) - 1) {
+            let day = days.contains(c.day ?? 0), weekday = weekdays.contains((c.weekday ?? 1) - 1)
+            let step: Calendar.Component
+            if !months.contains(c.month ?? 0) || !(bothDays ? day || weekday : day && weekday) {
+                step = .day
+            } else if !hours.contains(c.hour ?? 0) {
+                step = .hour
+            } else if !minutes.contains(c.minute ?? 0) {
+                step = .minute
+            } else {
                 return date
             }
+            guard let next = cal.dateInterval(of: step, for: date)?.end, next > date else { return nil }
+            date = next
         }
         return nil
+    }
+
+    /// The values one field allows: `*`, numbers, names, ranges, steps, lists.
+    private static func values(_ field: String, _ range: ClosedRange<Int>, names: [String] = []) -> Set<Int>? {
+        func number(_ text: String) -> Int? {
+            let n = Int(text) ?? names.firstIndex(of: text.lowercased()).map { $0 + range.lowerBound }
+            return n.flatMap { range.contains($0) ? $0 : nil }
+        }
+        var found = Set<Int>()
+        for part in field.split(separator: ",", omittingEmptySubsequences: false) {
+            let halves = part.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard halves.count <= 2, let step = halves.count == 2 ? Int(halves[1]) : 1, step > 0 else { return nil }
+            var low = range.lowerBound, high = range.upperBound
+            if halves[0] != "*", halves[0] != "?" {
+                let ends = halves[0].split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+                guard ends.count <= 2, let first = number(ends[0]) else { return nil }
+                low = first
+                if ends.count == 2 {
+                    guard let last = number(ends[1]), last >= first else { return nil }
+                    high = last
+                } else if halves.count == 1 {
+                    high = first          // "5" is one value, "5/15" runs to the end
+                }
+            }
+            found.formUnion(stride(from: low, through: high, by: step))
+        }
+        return found
     }
 
     /// "in 3h 40m" — the prototype's phrasing.
@@ -1369,7 +1413,8 @@ actor K8sClient {
             // date, and "never ran" must stay distinguishable from "just ran".
             lastScheduleTime: (status["lastScheduleTime"] as? String).map { parseDateStatic($0) },
             lastSuccessfulTime: (status["lastSuccessfulTime"] as? String).map { parseDateStatic($0) },
-            createdAt: parseDateStatic(meta["creationTimestamp"] as? String)
+            createdAt: parseDateStatic(meta["creationTimestamp"] as? String),
+            timeZone: spec["timeZone"] as? String
         )
     }
 

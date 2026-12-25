@@ -266,6 +266,34 @@ final class DestinationStateTests: XCTestCase {
         XCTAssertEqual(state.selectedResourceType, .cronjobs)
     }
 
+    /// The Mac's own time zone must not matter: it was off by exactly that much.
+    func testNextRunFollowsTheClustersClock() {
+        let iso = ISO8601DateFormatter()
+        func next(_ schedule: String, _ zone: String? = nil, from: String = "2026-12-25T23:12:30Z") -> String? {
+            K8sCronJob(id: "a/b", name: "b", namespace: "a", schedule: schedule, suspended: false, active: 0,
+                       lastScheduleTime: nil, lastSuccessfulTime: nil, createdAt: Date(), timeZone: zone)
+                .nextRun(after: iso.date(from: from)!).map(iso.string(from:))
+        }
+        XCTAssertEqual(next("0 3 1 1 *"), "2027-01-01T03:00:00Z")
+        XCTAssertEqual(next("0 3 1 1 *", "Asia/Kolkata"), "2026-12-31T21:30:00Z")
+        XCTAssertEqual(next("0 3 * * *", "America/New_York", from: "2026-07-01T00:00:00Z"), "2026-07-01T07:00:00Z")
+        XCTAssertNil(next("0 3 * * *", "Not/AZone"))
+        XCTAssertEqual(next("*/15 * * * *"), "2026-12-25T23:15:00Z")
+        XCTAssertEqual(next("12 23 * * *"), "2026-12-26T23:12:00Z", "the minute under way has started already")
+        XCTAssertEqual(next("0 0 */2 * *"), "2026-12-27T00:00:00Z", "every second day counts from the 1st")
+        XCTAssertEqual(next("30 9 * * MON-FRI"), "2026-12-28T09:30:00Z")
+        XCTAssertEqual(next("0 0 13 * 0"), "2026-12-27T00:00:00Z", "a day and a weekday mean either")
+        XCTAssertEqual(next("5/20 8-10/2 * * *"), "2026-12-26T08:05:00Z")
+        XCTAssertEqual(next("0 0 29 2 *"), "2028-02-29T00:00:00Z")
+        XCTAssertEqual(next("@monthly"), "2027-01-01T00:00:00Z")
+        for unreadable in ["", "* * * *", "61 * * * *", "x * * * *", "*/0 * * * *", "0 0 31 2 *", "5-1 * * * *"] {
+            XCTAssertNil(next(unreadable), unreadable)
+        }
+        let parsed = K8sClient.parseCronJobStatic(["metadata": ["name": "b", "namespace": "a"],
+                                                   "spec": ["schedule": "0 3 * * *", "timeZone": "Asia/Kolkata"]])
+        XCTAssertEqual(parsed?.timeZone, "Asia/Kolkata")
+    }
+
     func testSwitchingDestinationClearsSelections() async {
         let state = AppState()
         state.selectedCronJob = K8sCronJob(
