@@ -2252,8 +2252,13 @@ actor K8sClient {
                 let pipe = Pipe()
                 let errPipe = Pipe()
 
-                // Resolve full path for common commands
-                process.executableURL = URL(fileURLWithPath: resolveCommand(exec.command))
+                let path = ProcessInfo.processInfo.environment["PATH"]
+                guard let program = resolveCommand(exec.command, path: path) else {
+                    continuation.resume(throwing: K8sError.authFailed(
+                        "the login helper \"\(exec.command)\" was not found. Put its full path in your kubeconfig, or open \(AppConstants.appName) from a Terminal that finds it."))
+                    return
+                }
+                process.executableURL = URL(fileURLWithPath: program)
                 process.arguments = exec.args
                 process.standardOutput = pipe
                 process.standardError = errPipe
@@ -2295,17 +2300,20 @@ actor K8sClient {
         }
     }
 
-    private static func resolveCommand(_ cmd: String) -> String {
+    /// Where a login helper lies: the usual folders, which an app opened from
+    /// the Dock doesn't have in its PATH, then the folders of PATH itself.
+    /// Relative PATH entries are skipped: they would mean "wherever we are".
+    static func resolveCommand(_ cmd: String, path: String?) -> String? {
         if cmd.hasPrefix("/") { return cmd }
-        // Search common paths
-        let paths = [
-            "/usr/local/bin/\(cmd)",
-            "/opt/homebrew/bin/\(cmd)",
-            "/usr/bin/\(cmd)",
-            "\(NSHomeDirectory())/.local/bin/\(cmd)",
-            "\(NSHomeDirectory())/bin/\(cmd)",
-        ]
-        return paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) ?? cmd
+        guard !cmd.isEmpty else { return nil }
+        let home = NSHomeDirectory()
+        let usual = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "\(home)/.local/bin", "\(home)/bin"]
+        let own = (path ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        return (usual + own).map { "\($0)/\(cmd)" }.first {
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0, isDirectory: &isFolder) && !isFolder.boolValue
+                && FileManager.default.isExecutableFile(atPath: $0)
+        }
     }
 
     // MARK: - TLS Session
