@@ -99,9 +99,32 @@ struct YAMLParser {
     private var lines: [Line]
     private var pos: Int = 0
 
+    /// The first thing `parse` would leave out or misplace, for `validate`.
+    private var problem: String?
+
     static func parse(_ text: String) -> YAMLValue {
         var parser = YAMLParser(text: text)
         return parser.parseValue(minIndent: -1)
+    }
+
+    /// Parsing stops quietly at a line it can't place, and everything from
+    /// there on is missing from the result. Names that line — by number and
+    /// key only, since the rest of it may be a secret value.
+    private static func firstLineNotRead(_ text: String) -> String? {
+        var parser = YAMLParser(text: text)
+        _ = parser.parseValue(minIndent: -1)
+        parser.skipNonStructural()
+        if !parser.done { parser.note("can't be read. Check the spaces in front of it") }
+        return parser.problem
+    }
+
+    private mutating func note(_ what: String) {
+        guard problem == nil, !done else { return }
+        let content = lines[pos].content
+        let name = findColon(in: content).map { content.prefix($0) } ?? ""
+        let isKey = !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-._/".contains($0)) }
+        let key = isKey ? " (\(name))" : ""
+        problem = "Line \(pos + 1)\(key) \(what). Nothing was applied."
     }
 
     /// Reasons this text can't be parsed faithfully. Empty means it round-trips.
@@ -147,11 +170,14 @@ struct YAMLParser {
             }
         }
 
+        if problems.isEmpty, let unread = firstLineNotRead(text) { problems.append(unread) }
+
         return Array(Set(problems)).sorted()
     }
 
     private init(text: String) {
         self.lines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: .newlines)
             .map { line in
                 Line(
@@ -218,6 +244,8 @@ struct YAMLParser {
             let afterColon = String(content[content.index(content.startIndex, offsetBy: colonIdx + 1)...])
                 .trimmingCharacters(in: .whitespaces)
 
+            if line.raw.dropFirst(line.indent).hasPrefix("\t") { note("starts with a tab. Use spaces") }
+            if dict[unquote(key)] != nil { note("repeats a key that is already there") }
             pos += 1
 
             if let header = blockScalarHeader(afterColon) {
@@ -252,7 +280,10 @@ struct YAMLParser {
                 ? ""
                 : String(line.content.dropFirst(2)).trimmingCharacters(in: .whitespaces)
 
-            if after.isEmpty {
+            if let header = blockScalarHeader(after) {
+                pos += 1
+                items.append(parseBlockScalar(header: header, parentIndent: seqIndent))
+            } else if after.isEmpty {
                 // Bare "- " with nested value on following lines
                 pos += 1
                 items.append(parseValue(minIndent: seqIndent))
@@ -401,7 +432,10 @@ struct YAMLParser {
         // Skip colons inside quoted strings.
         var inSingle = false
         var inDouble = false
+        var escaped = false
         for (i, ch) in s.enumerated() {
+            if escaped { escaped = false; continue }
+            if ch == "\\" && inDouble { escaped = true; continue }
             if ch == "'" && !inDouble { inSingle.toggle(); continue }
             if ch == "\"" && !inSingle { inDouble.toggle(); continue }
             if ch == ":" && !inSingle && !inDouble {
@@ -429,7 +463,11 @@ struct YAMLParser {
 
         while index < s.endIndex {
             let ch = s[index]
-            if ch == "'" && !inDouble {
+            if ch == "\\" && inDouble {
+                // The escaped character can't close the quotes.
+                index = s.index(after: index)
+                if index == s.endIndex { break }
+            } else if ch == "'" && !inDouble {
                 inSingle.toggle()
             } else if ch == "\"" && !inSingle {
                 inDouble.toggle()
@@ -462,6 +500,13 @@ struct YAMLParser {
             case "\"": result.append("\"")
             case "\\": result.append("\\")
             case "0":  result.append("\0")
+            case "u":
+                let hex = String((0..<4).compactMap { _ in iterator.next() })
+                if let scalar = UInt32(hex, radix: 16).flatMap(Unicode.Scalar.init) {
+                    result.unicodeScalars.append(scalar)
+                } else {
+                    result += "u" + hex
+                }
             case let other?: result.append(other)
             case nil:  result.append("\\")
             }

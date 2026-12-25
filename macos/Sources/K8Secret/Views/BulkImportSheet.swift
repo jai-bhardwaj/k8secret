@@ -166,18 +166,66 @@ struct BulkImportSheet: View {
     }
 
     private func parseJSON(_ text: String) -> [(String, String)] {
-        guard let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            parseError = "Invalid JSON — expected { \"key\": \"value\" }"
+        do {
+            return try JSONImport.parse(text)
+        } catch {
+            parseError = error.localizedDescription
             return []
         }
-        return json.sorted(by: { $0.key < $1.key }).map { key, val in
-            let strVal: String
-            if let s = val as? String { strVal = s }
-            else if let n = val as? NSNumber { strVal = "\(n)" }
-            else { strVal = "\(val)" }
-            return (key, strVal)
+    }
+}
+
+/// Reads a flat JSON object as key/value text, or says which key it can't.
+enum JSONImport {
+    enum Failure: LocalizedError, Equatable {
+        case notAnObject
+        case unsupported(key: String, kind: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .notAnObject:
+                return "Invalid JSON — expected { \"key\": \"value\" }"
+            case .unsupported(let key, let kind):
+                return "\"\(key)\" is \(kind). Only text, numbers, true and false can be imported."
+            }
         }
+    }
+
+    static func parse(_ text: String) throws -> [(String, String)] {
+        // Checked as written first, then read with its numbers quoted, so that
+        // 1.10 or a 20-digit id arrives as typed and not as a rounded number.
+        guard (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any],
+              let json = try? JSONSerialization.jsonObject(with: Data(quotingNumbers(text).utf8)) as? [String: Any]
+        else { throw Failure.notAnObject }
+
+        return try json.sorted(by: { $0.key < $1.key }).map { key, value in
+            switch value {
+            case let string as String: return (key, string)
+            case let bool as Bool: return (key, bool ? "true" : "false")
+            case is NSNull: throw Failure.unsupported(key: key, kind: "null")
+            case is [Any]: throw Failure.unsupported(key: key, kind: "a list")
+            default: throw Failure.unsupported(key: key, kind: "a nested object")
+            }
+        }
+    }
+
+    /// Valid JSON with every number outside a string put in quotes.
+    private static func quotingNumbers(_ json: String) -> String {
+        var out = String.UnicodeScalarView()
+        var inString = false, escaped = false, inNumber = false
+        for c in json.unicodeScalars {
+            if inString {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+            } else if inNumber {
+                if !"0123456789+-.eE".unicodeScalars.contains(c) { out.append("\""); inNumber = false }
+            } else if c == "\"" {
+                inString = true
+            } else if "-0123456789".unicodeScalars.contains(c) {
+                out.append("\""); inNumber = true
+            }
+            out.append(c)
+        }
+        return String(out)
     }
 }
 

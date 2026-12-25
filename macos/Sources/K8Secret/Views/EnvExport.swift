@@ -10,20 +10,28 @@ import AppKit
 /// a .env to look like.
 enum EnvExport {
     static func quote(_ value: String) -> String {
-        let needsQuoting = value.isEmpty || value.contains(where: {
-            $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "#" || $0 == "\"" ||
-            $0 == "'" || $0 == "\\" || $0 == "$"
+        // By scalar, not Character: "\r\n" is one Character, equal to neither half.
+        let needsQuoting = value.isEmpty || value.unicodeScalars.contains(where: {
+            CharacterSet.whitespacesAndNewlines.contains($0) || "#\"'\\$".unicodeScalars.contains($0)
         })
         guard needsQuoting else { return value }
-        let escaped = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-        return "\"\(escaped)\""
+        var escaped = String.UnicodeScalarView()
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": escaped.append(contentsOf: "\\\\".unicodeScalars)
+            case "\"": escaped.append(contentsOf: "\\\"".unicodeScalars)
+            case "\n": escaped.append(contentsOf: "\\n".unicodeScalars)
+            case "\r": escaped.append(contentsOf: "\\r".unicodeScalars)
+            default: escaped.append(scalar)
+            }
+        }
+        return "\"\(String(escaped))\""
     }
 
-    static func render(_ pairs: [(String, String)]) -> String {
-        pairs.map { "\($0.0)=\(quote($0.1))" }.joined(separator: "\n")
+    /// `leftOut` keys are named in comments, which `parse` skips.
+    static func render(_ pairs: [(String, String)], leftOut: [String] = []) -> String {
+        (leftOut.map { "# Left out, its value is binary and not text: \($0)" }
+            + pairs.map { "\($0.0)=\(quote($0.1))" }).joined(separator: "\n")
     }
 
     /// Read a `.env` back: the inverse of `render`, so Export then Import
@@ -111,11 +119,13 @@ struct EnvExportSheet: View {
     let pairs: [(String, String)]
     /// e.g. "includes 2 staged changes not yet saved" — nil when clean.
     let stagedNote: String?
+    /// Keys with binary values, which this format can't hold.
+    var leftOut: [String] = []
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var state
 
-    private var rendered: String { EnvExport.render(pairs) }
+    private var rendered: String { EnvExport.render(pairs, leftOut: leftOut) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -124,6 +134,13 @@ struct EnvExportSheet: View {
             Text("\(pairs.count) keys\(stagedNote.map { " — \($0)" } ?? ""). This is plaintext: treat the result like the secrets themselves.")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.text2)
+            if !leftOut.isEmpty {
+                Label("Left out, because the value is binary and not text: \(leftOut.joined(separator: ", "))",
+                      systemImage: "lock.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Text("PREVIEW")
                 .font(.system(size: 10, weight: .semibold))

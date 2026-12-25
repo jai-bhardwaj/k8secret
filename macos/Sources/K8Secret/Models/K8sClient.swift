@@ -74,6 +74,24 @@ struct K8sKeyValue: Identifiable, Hashable {
     let id: String
     let key: String
     let value: String
+    /// The stored bytes are not text. `value` is then only a description of
+    /// them, for the screen: it must never be written, copied or exported.
+    var isBinary = false
+
+    /// One entry of a secret's `data`. Text only when the text gives back
+    /// exactly the stored bytes.
+    static func decodingSecret(key: String, base64: String) -> K8sKeyValue {
+        let bytes = Data(base64Encoded: base64)
+        if let bytes, let text = String(data: bytes, encoding: .utf8), Data(text.utf8) == bytes {
+            return K8sKeyValue(id: key, key: key, value: text)
+        }
+        return K8sKeyValue(id: key, key: key, value: "<binary — \(bytes?.count ?? 0) bytes>", isBinary: true)
+    }
+
+    /// The description above, as versions up to 0.7.2 wrote it into exports.
+    static func isBinaryPlaceholder(_ value: String) -> Bool {
+        value.range(of: #"^<binary — \d+ bytes>$"#, options: .regularExpression) != nil
+    }
 }
 
 struct K8sDeployment: Identifiable, Hashable {
@@ -720,9 +738,7 @@ actor K8sClient {
         let items = dataMap.map { (key, val) in
             // Binary secrets (TLS keys, keystores) aren't valid UTF-8. Surface that
             // rather than showing the raw base64 as if it were the value.
-            let decoded = Data(base64Encoded: val).flatMap { String(data: $0, encoding: .utf8) }
-                ?? "<binary — \(Data(base64Encoded: val)?.count ?? 0) bytes>"
-            return K8sKeyValue(id: key, key: key, value: decoded)
+            K8sKeyValue.decodingSecret(key: key, base64: val)
         }.sorted { $0.key < $1.key }
 
         return (items, resourceVersion)
@@ -1339,16 +1355,27 @@ actor K8sClient {
         }
     }
 
-    func getConfigMapData(namespace: String, name: String) async throws -> [K8sKeyValue] {
+    /// Values plus the `resourceVersion` they were read at, as for secrets.
+    func getConfigMapData(
+        namespace: String, name: String
+    ) async throws -> (items: [K8sKeyValue], resourceVersion: String?) {
         let data = try await request(path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))")
         let json = try parseJSON(data)
         let dataMap = json["data"] as? [String: String] ?? [:]
-        return dataMap.map { K8sKeyValue(id: $0.key, key: $0.key, value: $0.value) }
+        let items = dataMap.map { K8sKeyValue(id: $0.key, key: $0.key, value: $0.value) }
             .sorted { $0.key < $1.key }
+        return (items, (json["metadata"] as? [String: Any])?["resourceVersion"] as? String)
     }
 
-    func patchConfigMapKey(namespace: String, name: String, key: String, value: String) async throws {
-        let body: [String: Any] = ["data": [key: value]]
+    /// Set one key, or remove it when `value` is nil. Refused with 409 if the
+    /// configmap changed since `resourceVersion`.
+    func patchConfigMapKey(
+        namespace: String, name: String, key: String, value: String?, resourceVersion: String?
+    ) async throws {
+        var body: [String: Any] = ["data": [key: value ?? NSNull()] as [String: Any]]
+        if let resourceVersion {
+            body["metadata"] = ["resourceVersion": resourceVersion]
+        }
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         let _ = try await request(
             path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))",
@@ -1356,13 +1383,9 @@ actor K8sClient {
         )
     }
 
-    func deleteConfigMapKey(namespace: String, name: String, key: String) async throws {
-        let patch: [[String: String]] = [["op": "remove", "path": "/data/\(key)"]]
-        let bodyData = try JSONSerialization.data(withJSONObject: patch)
-        let _ = try await request(
-            path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))",
-            method: "PATCH", body: bodyData, contentType: "application/json-patch+json"
-        )
+    func deleteConfigMapKey(namespace: String, name: String, key: String, resourceVersion: String?) async throws {
+        try await patchConfigMapKey(namespace: namespace, name: name, key: key, value: nil,
+                                    resourceVersion: resourceVersion)
     }
 
     // MARK: - Nodes
