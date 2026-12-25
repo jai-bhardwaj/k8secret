@@ -38,7 +38,11 @@ struct DisconnectedView: View {
                     VStack(spacing: 4) {
                         ForEach(state.availableContexts, id: \.self) { ctx in
                             Button {
-                                Task { await state.connect(toContext: ctx) }
+                                Task {
+                                    // Another cluster is a switch: nothing of the old one may stay.
+                                    if ctx == state.context { await state.connect(toContext: ctx) }
+                                    else { await state.switchContext(ctx) }
+                                }
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "server.rack")

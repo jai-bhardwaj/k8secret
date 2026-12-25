@@ -8,6 +8,14 @@ final class AppState {
         didSet { if context != oldValue { favourites = Favourites.load(for: context) } }
     }
     var availableContexts: [String] = []
+    /// The cluster refused to list its namespaces (403). The window then works
+    /// in one namespace at a time and asks for nothing cluster-wide.
+    var namespaceListRefused = false
+    /// Counts calls to `connect`, so a slow answer from a cluster the user has
+    /// since left cannot name the window after it.
+    private var connectAttempt = 0
+    /// Such an account usually may not read nodes either; ask once, not every 15 s.
+    private var clusterMetricsRefused = false
     var connectionState: ConnectionState = .connecting
     var k8sVersion: String = ""
     var clusterUser: String = ""
@@ -216,6 +224,8 @@ final class AppState {
     }
     var ingresses: [K8sIngress] = []
     var clusterEvents: [K8sEvent] = []
+    /// Why the one namespace's events could not be read; nil when they were.
+    var clusterEventsError: String?
     var configMapData: [K8sKeyValue] = []
     var loadingConfigMapData = false
     var events: [K8sEvent] = []
@@ -574,23 +584,40 @@ final class AppState {
     private static let lastContextKey = "K8Secret.lastContext"
 
     func connect(toContext: String? = nil) async {
+        connectAttempt += 1
+        let attempt = connectAttempt
         connectionState = .connecting
         launchPhase = 0
         // Load available contexts
-        if let contexts = try? await client.availableContexts() {
-            availableContexts = contexts
-        }
+        let contexts = try? await client.availableContexts()
+        guard attempt == connectAttempt else { return }
+        if let contexts { availableContexts = contexts }
         launchPhase = 1                      // kubeconfig read
-        // Priority: explicit arg > initialContext (for this window) > saved default
-        let targetContext = toContext ?? initialContext ?? UserDefaults.standard.string(forKey: Self.lastContextKey)
+        // Priority: explicit arg > initialContext (for this window) > the cluster
+        // this window already names (Retry) > saved default
+        let targetContext = toContext ?? initialContext ?? (context.isEmpty ? nil : context)
+            ?? UserDefaults.standard.string(forKey: Self.lastContextKey)
         // Consume initialContext so subsequent retries/switches don't force it
         if initialContext != nil && toContext == nil { initialContext = nil }
         do {
             let ctx = try await client.connect(context: targetContext)
+            let refused = await client.namespaceListRefused
+            guard attempt == connectAttempt else { return }
             launchPhase = 2                  // API server answered
             context = ctx
             UserDefaults.standard.set(ctx, forKey: Self.lastContextKey)
             loadClusterTint()
+
+            // Get user and preferred namespace from the kubeconfig context
+            var preferredNamespace: String?
+            if var cfg = try? KubeConfig.load() {
+                cfg.currentContext = ctx     // the one connected to, not the file's current one
+                clusterUser = cfg.activeUser()?.name ?? ""
+                preferredNamespace = cfg.activeNamespace()
+            }
+            // Before anything is read: with one namespace, every read is scoped to it.
+            namespaceListRefused = refused
+            if refused { useSingleNamespace(preferred: preferredNamespace) }
             connectionState = .connected
 
             // The window opens as soon as the API server answers (see
@@ -611,31 +638,42 @@ final class AppState {
             async let metricsRead: Void = loadClusterMetrics()
 
             // Fetch cluster info
-            if let ver = try? await client.getServerVersion() { k8sVersion = ver }
-            // Get user and preferred namespace from the kubeconfig context
-            var preferredNamespace: String?
-            if let cfg = try? KubeConfig.load() {
-                clusterUser = cfg.activeUser()?.name ?? ""
-                preferredNamespace = cfg.activeNamespace()
-            }
+            let ver = try? await client.getServerVersion()
+            guard attempt == connectAttempt else { return }
+            if let ver { k8sVersion = ver }
 
-            await loadNamespaces()
-            await selectInitialNamespace(preferred: preferredNamespace)
+            if refused {
+                if launchPhase == 2 { launchPhase = 3 }
+                await loadResourcesForCurrentType()
+                guard attempt == connectAttempt else { return }
+                refreshSidebarCounts()
+            } else {
+                await loadNamespaces()
+                guard attempt == connectAttempt else { return }
+                await selectInitialNamespace(preferred: preferredNamespace)
+            }
             await metricsRead
+            guard attempt == connectAttempt else { return }
             startClusterMetricsPolling()
             // The window opens on Overview, whose .task fired before there was
             // a connection, so its read is redone above (overviewRead).
             await overviewRead
+            guard attempt == connectAttempt else { return }
             if selectedDestination == .overview {
                 startDestinationPolling(every: 10) { [weak self] in await self?.loadOverview() }
+            } else if selectedDestination == .events {
+                await loadClusterEvents()
             }
         } catch {
+            guard attempt == connectAttempt else { return }
             connectionState = .disconnected(error.localizedDescription)
         }
     }
 
     func switchContext(_ newContext: String) async {
         guard newContext != context else { return }
+        // A question asked about the old cluster must not be answered in the new one.
+        cancelConfirmation()
         UserDefaults.standard.set(newContext, forKey: Self.lastContextKey)
         Self.rememberRecentContext(newContext)
         // Show where you're going at once: the pill, crumbs and tint change
@@ -649,6 +687,19 @@ final class AppState {
         // staging → production the window still listed the old cluster's workloads,
         // which is both wrong and a genuinely dangerous thing to act on.
         selectedNamespace = nil
+        allNamespaces = false
+        namespaceListRefused = false
+        clusterMetricsRefused = false
+        clusterCPUPercent = 0
+        clusterMemPercent = 0
+        clusterCPUUsed = ""
+        clusterCPUTotal = ""
+        clusterMemUsed = ""
+        clusterMemTotal = ""
+        k8sVersion = ""
+        clusterUser = ""
+        namespacePodCounts = [:]
+        namespaceCountsAt = nil
         namespaces = []
         namespaceSearch = ""
         clearSelections()
@@ -660,6 +711,7 @@ final class AppState {
         cronJobs = []
         ingresses = []
         clusterEvents = []
+        clusterEventsError = nil
         overviewDeployments = []
         overviewPods = []
         overviewDeploymentsError = nil
@@ -696,6 +748,40 @@ final class AppState {
         }
     }
 
+    /// Work in one namespace of a cluster that will not list them: the one
+    /// already open (a retry), else the kubeconfig's, else `default`.
+    private func useSingleNamespace(preferred: String?) {
+        allNamespaces = false
+        let name = selectedNamespace?.name ?? preferred.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
+        let ns = K8sNamespace(id: name, name: name, status: "Unknown")
+        if !namespaces.contains(where: { $0.name == name }) { namespaces.append(ns) }
+        selectedNamespace = ns
+    }
+
+    /// Open a namespace by typing its name, for clusters that will not list
+    /// them. Returns false, changing nothing, when it cannot be a namespace name.
+    @discardableResult
+    func openNamespace(named typed: String) async -> Bool {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isNamespaceName(name) else { return false }
+        let ns = namespaces.first { $0.name == name }
+            ?? K8sNamespace(id: name, name: name, status: "Unknown")
+        if !namespaces.contains(ns) { namespaces.append(ns) }
+        await selectNamespace(ns)
+        return true
+    }
+
+    /// Kubernetes' own rule (RFC 1123 label).
+    nonisolated static func isNamespaceName(_ name: String) -> Bool {
+        name.count <= 63
+            && name.range(of: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", options: .regularExpression) != nil
+    }
+
+    /// The one namespace cluster-wide screens must keep to, or nil for all.
+    private var onlyNamespace: String? {
+        namespaceListRefused ? selectedNamespace?.name : nil
+    }
+
     /// Only auto-select when the user hasn't chosen anything yet.
     var shouldSelectInitialNamespace: Bool {
         selectedNamespace == nil && !allNamespaces && !namespaces.isEmpty
@@ -710,10 +796,14 @@ final class AppState {
     }
 
     func loadNamespaces() async {
+        let attempt = connectAttempt
         do {
-            namespaces = try await client.listNamespaces()
+            let listed = try await client.listNamespaces()
+            guard attempt == connectAttempt else { return }
+            namespaces = listed
             if launchPhase == 2 { launchPhase = 3 }   // namespaces in hand
         } catch {
+            guard attempt == connectAttempt else { return }
             showToast("Failed to load namespaces: \(error.localizedDescription)", isError: true)
         }
     }
@@ -737,8 +827,26 @@ final class AppState {
         if allNamespaces { allNamespaces = false }
         selectedNamespace = ns
         clearSelections()
+        if namespaceListRefused { await reloadSingleNamespaceScreens() }
         await loadResourcesForCurrentType()
         refreshSidebarCounts()
+    }
+
+    /// Overview, Events and the menu's counts normally span the cluster, so a
+    /// namespace change leaves them alone. With one namespace they follow it.
+    private func reloadSingleNamespaceScreens() async {
+        overviewDeployments = []
+        overviewPods = []
+        overviewDeploymentsError = nil
+        overviewPodsError = nil
+        overviewErrorDetail = nil
+        overviewLoaded = false
+        clusterEvents = []
+        clusterEventsError = nil
+        namespacePodCounts = [:]
+        namespaceCountsAt = nil
+        if selectedDestination == .overview { await loadOverview() }
+        if selectedDestination == .events { await loadClusterEvents() }
     }
 
     private func clearSelections() {
@@ -810,6 +918,7 @@ final class AppState {
 
     private func startDestinationPolling(every seconds: Double,
                                          _ tick: @escaping @MainActor () async -> Void) {
+        destinationPollTask?.cancel()   // one poll at a time, also after a switch
         destinationPollTask = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 try? await Task.sleep(for: .seconds(seconds))
@@ -826,7 +935,7 @@ final class AppState {
 
     /// Scope the window to one namespace, or to all of them.
     func selectNamespaceScope(all: Bool) async {
-        guard allNamespaces != all else { return }
+        guard allNamespaces != all, !(all && namespaceListRefused) else { return }
         allNamespaces = all
         clearSelections()
         await loadResourcesForCurrentType()
@@ -915,11 +1024,17 @@ final class AppState {
         guard selectedNamespace != nil || allNamespaces else { return }
         let ns = selectedNamespace ?? K8sNamespace(id: "*", name: "*", status: "Active")
         let wasAll = allNamespaces
+        let attempt = connectAttempt
         // Switching namespaces twice in quick succession leaves two loads racing,
         // and the slower one wins by arriving last — the list then shows a
         // namespace the sidebar says you left.
         func stillCurrent() -> Bool {
-            wasAll ? allNamespaces : (!allNamespaces && selectedNamespace?.name == ns.name)
+            attempt == connectAttempt
+                && (wasAll ? allNamespaces : (!allNamespaces && selectedNamespace?.name == ns.name))
+        }
+        /// A read broken off by a cluster switch is not news to the user.
+        func report(_ message: String) {
+            if attempt == connectAttempt { showToast(message, isError: true) }
         }
         /// Stamp the freshly-loaded list with the scope it belongs to.
         func stamp() {
@@ -930,13 +1045,13 @@ final class AppState {
             loadingSecrets = true
             do { let listed = try await listScoped { [client] in try await client.listSecrets(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.secrets, listed); stamp() } }
-            catch { showToast("Failed to load secrets: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load secrets: \(error.localizedDescription)") }
             loadingSecrets = false
         case .deployments:
             loadingDeployments = true
             do { let listed = try await listScoped { [client] in try await client.listDeployments(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.deployments, listed); stamp() } }
-            catch { showToast("Failed to load deployments: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load deployments: \(error.localizedDescription)") }
             loadingDeployments = false
         case .pods:
             loadingPods = true
@@ -956,7 +1071,7 @@ final class AppState {
                     }
                     if stillCurrent() { setIfChanged(\.podMetrics, merged) }
                 }
-                catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
+                catch { report("Failed to load pods: \(error.localizedDescription)") }
                 loadingPods = false
             } else {
                 do {
@@ -969,7 +1084,7 @@ final class AppState {
                         setIfChanged(\.podMetrics, Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) }))
                     }
                 }
-                catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
+                catch { report("Failed to load pods: \(error.localizedDescription)") }
                 loadingPods = false
                 // A manual refresh re-lists, but the watch is already delivering
                 // changes — restarting it would drop the stream and re-list again.
@@ -980,19 +1095,19 @@ final class AppState {
             loadingServices = true
             do { let listed = try await listScoped { [client] in try await client.listServices(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.services, listed); stamp() } }
-            catch { showToast("Failed to load services: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load services: \(error.localizedDescription)") }
             loadingServices = false
         case .configmaps:
             loadingConfigMaps = true
             do { let listed = try await listScoped { [client] in try await client.listConfigMaps(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.configMaps, listed); stamp() } }
-            catch { showToast("Failed to load configmaps: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load configmaps: \(error.localizedDescription)") }
             loadingConfigMaps = false
         case .cronjobs:
             loadingCronJobs = true
             do { let listed = try await listScoped { [client] in try await client.listCronJobs(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.cronJobs, listed); stamp() } }
-            catch { showToast("Failed to load cronjobs: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load cronjobs: \(error.localizedDescription)") }
             // Run history rides along: recent Jobs, matched to owners in the view.
             if let runs = try? await listScoped({ [client] in try await client.listJobs(namespace: $0) }),
                stillCurrent() {
@@ -1003,7 +1118,7 @@ final class AppState {
             loadingIngresses = true
             do { let listed = try await listScoped { [client] in try await client.listIngresses(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.ingresses, listed); stamp() } }
-            catch { showToast("Failed to load ingresses: \(error.localizedDescription)", isError: true) }
+            catch { report("Failed to load ingresses: \(error.localizedDescription)") }
             loadingIngresses = false
         }
     }
@@ -1120,12 +1235,15 @@ final class AppState {
         // A failed read is reported as a failure, never as an empty list: an
         // empty list scores as "100% healthy", so a cluster the app could not
         // read at all (no RBAC, API down) used to be called all-clear.
+        // (Unless the cluster allows only one namespace at a time.)
+        guard connectionState != .connecting else { return }   // `connect` reads it when it can
+        let only = onlyNamespace, attempt = connectAttempt
         async let deps = Self.capture { [client] in
-            try await client.listDeployments(namespace: nil) }
+            try await client.listDeployments(namespace: only) }
         async let pds = Self.capture { [client] in
-            try await client.listPods(namespace: nil) }
+            try await client.listPods(namespace: only) }
         let (d, p) = await (deps, pds)
-        guard selectedDestination == .overview else { return }
+        guard selectedDestination == .overview, attempt == connectAttempt, only == onlyNamespace else { return }
         var details: [String] = []
         switch d {
         case .success(let list): setIfChanged(\.overviewDeployments, list); setIfChanged(\.overviewDeploymentsError, nil)
@@ -1254,30 +1372,25 @@ final class AppState {
         if let at = namespaceCountsAt, Date().timeIntervalSince(at) < 30 { return }
         // A failed read shows no counts at all, not a "0" beside every
         // namespace: zero is a claim about the namespace, and it would be false.
-        guard let pods = try? await listAcrossAll({ [client] in
-            try await client.listPods(namespace: $0) }) else {
+        let only = onlyNamespace, attempt = connectAttempt
+        let read = try? await client.listPods(namespace: only)
+        guard attempt == connectAttempt, only == onlyNamespace else { return }
+        guard let pods = read else {
             namespacePodCounts = [:]
             return
         }
         // Every known namespace gets an entry: an empty namespace reads "0",
         // which is information, rather than a blank, which looks like a gap.
         var counts: [String: Int] = [:]
-        for ns in namespaces { counts[ns.name] = 0 }
+        for ns in namespaces where only == nil || ns.name == only { counts[ns.name] = 0 }
         for pod in pods { counts[pod.namespace, default: 0] += 1 }
         namespacePodCounts = counts
         namespaceCountsAt = Date()
     }
 
-    private func listAcrossAll<T: Sendable>(
-        _ fetch: @escaping @Sendable (String?) async throws -> [T]
-    ) async throws -> [T] {
-        // One cluster-wide request. This runs on every launch for the Overview,
-        // so fanning out per namespace made the cost of opening the app scale
-        // with how many namespaces the cluster happens to have.
-        try await fetch(nil)
-    }
-
     func loadClusterEvents() async {
+        guard connectionState != .connecting else { return }   // `connect` reads it when it can
+        let only = onlyNamespace, attempt = connectAttempt
         loadingClusterEvents = true
         defer { loadingClusterEvents = false }
 
@@ -1290,17 +1403,25 @@ final class AppState {
         // clusters where events matter most.
         var fetched: [K8sEvent]
         do {
-            fetched = try await client.getEvents(namespace: nil, fieldSelector: nil)
+            fetched = try await client.getEvents(namespace: only, fieldSelector: nil)
         } catch {
+            guard attempt == connectAttempt else { return }
+            if only != nil {
+                guard only == onlyNamespace else { return }
+                // Say so: "no events" would be a claim about the namespace.
+                clusterEventsError = Self.shortReason(error)
+                return
+            }
             // No permission to read events cluster-wide is common and fine; fall
             // back to per-namespace, keeping whatever each one gives us.
             fetched = await eventsPerNamespace()
         }
-        if fetched.isEmpty, !namespaces.isEmpty {
+        if fetched.isEmpty, only == nil, !namespaces.isEmpty {
             fetched = await eventsPerNamespace()
         }
 
-        guard selectedDestination == .events else { return }
+        guard selectedDestination == .events, attempt == connectAttempt, only == onlyNamespace else { return }
+        clusterEventsError = nil
         // Newest first; the feed answers "what just happened".
         clusterEvents = fetched.sorted { ($0.lastSeen ?? .distantPast) > ($1.lastSeen ?? .distantPast) }
     }
@@ -1767,8 +1888,11 @@ final class AppState {
     // MARK: - Cluster Metrics
 
     func loadClusterMetrics() async {
+        guard !clusterMetricsRefused else { return }
+        let attempt = connectAttempt
         do {
             let m = try await client.getClusterMetrics()
+            guard attempt == connectAttempt else { return }
             // Guarded so an unchanged reading doesn't invalidate the status bar.
             if clusterCPUPercent != m.cpuPercent { clusterCPUPercent = m.cpuPercent }
             if clusterMemPercent != m.memPercent { clusterMemPercent = m.memPercent }
@@ -1781,6 +1905,8 @@ final class AppState {
             if clusterMemTotal != memTotal { clusterMemTotal = memTotal }
             lastUpdated = Date()
         } catch {
+            if attempt == connectAttempt, namespaceListRefused,
+               case K8sError.requestFailed(403, _) = error { clusterMetricsRefused = true }
             // Metrics-server is optional; its absence is not a connection problem
             // and must not be reported as one.
         }

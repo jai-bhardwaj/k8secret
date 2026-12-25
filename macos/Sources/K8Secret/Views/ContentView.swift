@@ -975,7 +975,7 @@ struct NamespaceMenuPanel: View {
                     .kerning(0.8)
                     .foregroundStyle(Theme.text3)
                 Spacer()
-                if state.filteredNamespaces.count > 1 {
+                if state.filteredNamespaces.count > 1, !state.namespaceListRefused {
                     Text(query.isEmpty
                          ? "\(state.filteredNamespaces.count)"
                          : "\(matches.count) of \(state.filteredNamespaces.count)")
@@ -993,7 +993,8 @@ struct NamespaceMenuPanel: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Theme.text3)
-                    TextField("Filter namespaces…", text: $query)
+                    TextField(state.namespaceListRefused ? "Type a namespace, then Return" : "Filter namespaces…",
+                              text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .focused($searchFocused)
@@ -1013,18 +1014,42 @@ struct NamespaceMenuPanel: View {
                 .padding(.bottom, 6)
             }
 
-            NamespaceRow(name: "All namespaces",
-                         detail: totalPods.map(String.init),
-                         accent: state.clusterTint.color,
-                         isCurrent: state.allNamespaces,
-                         isHighlighted: false) {
-                Task { await state.selectNamespaceScope(all: true) }
-                close()
+            if state.namespaceListRefused {
+                Text("Your account may not list this cluster's namespaces. Type the name of one you can use.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                if let name = typedNamespace {
+                    if AppState.isNamespaceName(name) {
+                        NamespaceRow(name: "Open “\(name)”", detail: nil,
+                                     accent: state.clusterTint.color,
+                                     isCurrent: false, isHighlighted: true) { openTyped(name) }
+                    } else {
+                        Text("Use lower-case letters, digits and “-” only, at most 63.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.warn)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                    }
+                }
+            } else {
+                NamespaceRow(name: "All namespaces",
+                             detail: totalPods.map(String.init),
+                             accent: state.clusterTint.color,
+                             isCurrent: state.allNamespaces,
+                             isHighlighted: false) {
+                    Task { await state.selectNamespaceScope(all: true) }
+                    close()
+                }
             }
 
             Divider().overlay(Theme.line).padding(.vertical, 4)
 
-            if matches.isEmpty {
+            if matches.isEmpty, state.namespaceListRefused {
+                EmptyView()
+            } else if matches.isEmpty {
                 Text("No namespace matches “\(query)”.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.text2)
@@ -1039,7 +1064,7 @@ struct NamespaceMenuPanel: View {
                                              detail: state.namespacePodCounts[ns.name].map(String.init),
                                              accent: state.clusterTint.color,
                                              isCurrent: !state.allNamespaces && state.selectedNamespace?.id == ns.id,
-                                             isHighlighted: searchable && index == highlighted) {
+                                             isHighlighted: searchable && typedNamespace == nil && index == highlighted) {
                                     Task {
                                         state.selectedNamespace = ns
                                         await state.selectNamespace(ns)
@@ -1091,7 +1116,21 @@ struct NamespaceMenuPanel: View {
         highlighted = min(max(0, highlighted + delta), matches.count - 1)
     }
 
+    /// What was typed, when the cluster will not list namespaces: then the
+    /// field names a namespace to open instead of filtering a list.
+    private var typedNamespace: String? {
+        let name = query.trimmingCharacters(in: .whitespaces)
+        return state.namespaceListRefused && !name.isEmpty ? name : nil
+    }
+
+    private func openTyped(_ name: String) {
+        guard AppState.isNamespaceName(name) else { return }
+        Task { await state.openNamespace(named: name) }
+        close()
+    }
+
     private func activate() {
+        if let name = typedNamespace { return openTyped(name) }
         guard matches.indices.contains(highlighted) else { return }
         let ns = matches[highlighted]
         Task {
