@@ -195,7 +195,7 @@ K8Secret runs entirely on your machine. The only outbound network calls are:
 2. **`raw.githubusercontent.com`** — to check for app updates (one small JSON fetch on launch)
 3. **`github.com`** — to download new versions when one is available
 
-No telemetry, no analytics, no crash reporting. Secrets go nowhere but to and from your own clusters.
+No telemetry, no analytics, no crash reporting. Lanternhex itself sends secrets only to your own clusters.
 
 What your clusters answer is **not saved to disk** — from 0.7.2 on. Version 0.7.1 and older saved it unencrypted: secrets and login tokens in `~/Library/Caches/com.sujalsharma.k8secret`, and any cookies in `~/Library/HTTPStorages`. 0.7.2 deletes both every time it starts. If you no longer use the app, delete them yourself:
 
