@@ -1,6 +1,17 @@
 import AppKit
 import Foundation
 
+/// The parts of `NSPasteboard` a copy needs, so a test can watch one without
+/// touching the user's clipboard.
+protocol PasteboardWriting: AnyObject {
+    var changeCount: Int { get }
+    @discardableResult func clearContents() -> Int
+    @discardableResult func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int
+    @discardableResult func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: PasteboardWriting {}
+
 /// Clipboard writes for sensitive values.
 ///
 /// A plain `NSPasteboard.setString(_:forType: .string)` is the worst possible way
@@ -9,7 +20,8 @@ import Foundation
 /// account. Both happen silently and both outlive the app.
 ///
 /// Marking the item with the community-standard `org.nspasteboard.ConcealedType`
-/// is the opt-out clipboard managers honour, and the value is cleared again after
+/// is the opt-out clipboard managers honour, `currentHostOnly` keeps it off
+/// Universal Clipboard, and the value is cleared again after
 /// a short window so it doesn't sit in the pasteboard indefinitely.
 enum SecretPasteboard {
     /// Recognised by clipboard managers (Alfred, Raycast, Maccy, Paste, …) as
@@ -22,9 +34,9 @@ enum SecretPasteboard {
     private static var pendingClear: DispatchWorkItem?
 
     /// Copy a secret value, hidden from clipboard history and auto-cleared.
-    static func copySecret(_ value: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+    static func copySecret(_ value: String, to pasteboard: PasteboardWriting = NSPasteboard.general) {
+        // Clears it too, and keeps what follows on this Mac.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(value, forType: .string)
         pasteboard.setString("", forType: concealedType)
 
@@ -39,7 +51,7 @@ enum SecretPasteboard {
         pasteboard.setString(value, forType: .string)
     }
 
-    private static func scheduleClear(of value: String, on pasteboard: NSPasteboard) {
+    private static func scheduleClear(of value: String, on pasteboard: PasteboardWriting) {
         pendingClear?.cancel()
 
         let changeCountAtCopy = pasteboard.changeCount

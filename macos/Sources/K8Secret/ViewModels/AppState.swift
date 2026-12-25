@@ -5,7 +5,12 @@ import SwiftUI
 final class AppState {
     // Connection
     var context: String = "" {
-        didSet { if context != oldValue { favourites = Favourites.load(for: context) } }
+        didSet {
+            if context != oldValue {
+                favourites = Favourites.load(for: context)
+                leaveCluster(oldValue)
+            }
+        }
     }
     var availableContexts: [String] = []
     /// The cluster refused to list its namespaces (403). The window then works
@@ -227,6 +232,8 @@ final class AppState {
     /// Why the one namespace's events could not be read; nil when they were.
     var clusterEventsError: String?
     var configMapData: [K8sKeyValue] = []
+    /// `resourceVersion` the open configmap was read at; every save sends it.
+    var configMapResourceVersion: String?
     var loadingConfigMapData = false
     var events: [K8sEvent] = []
     var podLogs: String = ""
@@ -234,7 +241,13 @@ final class AppState {
 
     // Selection
     var selectedNamespace: K8sNamespace?
-    var selectedSecret: K8sSecret?
+    var selectedSecret: K8sSecret? {
+        didSet {
+            // The old values go with the old name, before the new ones arrive
+            // or fail to: they must never show, copy or export under another.
+            if oldValue?.id != selectedSecret?.id { dropSecretValues() }
+        }
+    }
     var selectedDeployment: K8sDeployment?
     var selectedPod: K8sPod?
     var selectedService: K8sService?
@@ -268,7 +281,31 @@ final class AppState {
         let path: String
         var text: String
     }
-    var yamlDraft: YAMLDraft?
+    /// One per cluster and resource: the same path names another object in
+    /// another cluster, and must never be offered this one's text.
+    private var yamlDrafts: [String: YAMLDraft] = [:]
+    var yamlDraft: YAMLDraft? {
+        get { yamlDrafts["\(context)|\(yamlResourcePath)"] }
+        set { yamlDrafts["\(context)|\(yamlResourcePath)"] = newValue }
+    }
+    /// The cluster `rawYAML` was read from; an Apply goes nowhere else.
+    private var yamlContext: String?
+
+    /// The window has moved from `old` to another cluster. A question asked, or
+    /// an editor opened, about the old one must not be answered in the new one.
+    private func leaveCluster(_ old: String) {
+        cancelConfirmation()
+        guard showYAMLEditor || !yamlResourcePath.isEmpty else { return }
+        let hadEdits = showYAMLEditor && yamlDrafts["\(old)|\(yamlResourcePath)"] != nil
+        showYAMLEditor = false
+        yamlResourcePath = ""
+        yamlContext = nil
+        rawYAML = ""
+        loadingYAML = false
+        if hadEdits {
+            showToast("The YAML editor was closed because you switched cluster. Edits you had not applied are back when you open it again in \(old).")
+        }
+    }
 
     // Changes
     var modifications: [String: String] = [:]
@@ -289,6 +326,25 @@ final class AppState {
     private(set) var parkedSecretEdits: [String: ParkedSecretEdits] = [:]
     /// The secret the shown values (and so any staged edits) belong to.
     private var loadedSecretKey: String?
+    /// Why the selected secret could not be read; nil when it was, or is loading.
+    private(set) var secretLoadError: String?
+    /// Counts loads, so a late reply to an earlier one is ignored.
+    private var secretLoad = 0
+
+    /// Whether the values held belong to the selected secret.
+    var secretIsLoaded: Bool {
+        selectedSecret.map { secretKey($0) == loadedSecretKey } ?? false
+    }
+
+    private func dropSecretValues() {
+        parkChanges()
+        secretLoad += 1
+        loadingData = false
+        loadedSecretKey = nil
+        secretLoadError = nil
+        secretData = []
+        secretResourceVersion = nil
+    }
 
     func secretKey(_ secret: K8sSecret) -> String {
         "\(context)|\(secret.namespace)|\(secret.name)"
@@ -365,7 +421,7 @@ final class AppState {
     var initialContext: String?
 
     // Client
-    private let client = K8sClient()
+    let client = K8sClient()
 
     init(initialContext: String? = nil) {
         self.initialContext = initialContext
@@ -552,11 +608,11 @@ final class AppState {
 
         for kv in secretData {
             if deletions.contains(kv.key) {
-                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .deleted))
+                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .deleted, isBinary: kv.isBinary))
             } else if let newVal = modifications[kv.key] {
                 rows.append(DisplayKV(id: kv.key, key: kv.key, value: newVal, originalValue: kv.value, status: .modified))
             } else {
-                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .none))
+                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .none, isBinary: kv.isBinary))
             }
         }
 
@@ -572,6 +628,24 @@ final class AppState {
         }
 
         return rows
+    }
+
+    /// What the user is looking at: cluster values with staged edits applied,
+    /// staged additions included, staged deletions excluded — the export must
+    /// match the screen, and say so when it differs from the cluster.
+    var secretExportPairs: [(String, String)] {
+        var pairs: [(String, String)] = secretData
+            .filter { !$0.isBinary && !deletions.contains($0.key) }
+            .map { ($0.key, modifications[$0.key] ?? $0.value) }
+        for (key, value) in additions.sorted(by: { $0.key < $1.key }) {
+            pairs.append((key, value))
+        }
+        return pairs
+    }
+
+    /// Keys a .env can't carry, named in the export instead.
+    var secretExportLeftOut: [String] {
+        secretData.filter { $0.isBinary && !deletions.contains($0.key) }.map(\.key)
     }
 
     /// Check if a key already exists in the current secret.
@@ -1128,6 +1202,7 @@ final class AppState {
     func selectConfigMap(_ cm: K8sConfigMap) async {
         selectedConfigMap = cm
         configMapData = []
+        configMapResourceVersion = nil
         await loadConfigMapData()
     }
 
@@ -1138,12 +1213,12 @@ final class AppState {
             let result = try await client.getConfigMapData(namespace: cm.namespace, name: cm.name)
             // Same late-reply guard as secrets: values must never land under a
             // different name than they belong to.
-            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace)
-                    || allNamespaces && selectedConfigMap?.name == cm.name else {
+            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace) else {
                 loadingConfigMapData = false
                 return
             }
-            configMapData = result.sorted { $0.key < $1.key }
+            configMapData = result.items
+            configMapResourceVersion = result.resourceVersion
         } catch {
             showToast("Failed to load configmap: \(error.localizedDescription)", isError: true)
         }
@@ -1180,26 +1255,55 @@ final class AppState {
     /// user typed when it did not.
     @discardableResult
     func saveConfigMapKey(namespace: String, name: String, key: String, value: String) async -> Bool {
+        guard let version = configMapVersion(namespace: namespace, name: name) else { return false }
         do {
-            try await client.patchConfigMapKey(namespace: namespace, name: name, key: key, value: value)
+            try await client.patchConfigMapKey(namespace: namespace, name: name, key: key, value: value,
+                                               resourceVersion: version)
             showToast("\(key) saved")
             await loadConfigMapData()
             await refreshCurrentResource()
             return true
         } catch {
-            showToast("Save failed: \(error.localizedDescription)", isError: true)
+            if case K8sError.requestFailed(409, _) = error {
+                await reportConfigMapConflict(name: name, key: key)
+            } else {
+                showToast("Save failed: \(error.localizedDescription)", isError: true)
+            }
             return false
         }
     }
 
+    /// The version a write must be based on, or nil (and a message) when the
+    /// configmap's current values were never read.
+    private func configMapVersion(namespace: String, name: String) -> String? {
+        if isStillSelected(kind: "ConfigMap", name: name, namespace: namespace),
+           let version = configMapResourceVersion { return version }
+        showToast("\(name) hasn't loaded, so nothing was changed. Open it again first.", isError: true)
+        return nil
+    }
+
+    /// Someone else wrote first. Show their values, so the next save is made
+    /// knowing them.
+    private func reportConfigMapConflict(name: String, key: String) async {
+        await loadConfigMapData()
+        showToast("\(name) changed in the cluster since you opened it, so \(key) was not changed. The list now shows the current values: check them, then try again.",
+                  isError: true)
+    }
+
     func removeConfigMapKey(namespace: String, name: String, key: String) async {
+        guard let version = configMapVersion(namespace: namespace, name: name) else { return }
         do {
-            try await client.deleteConfigMapKey(namespace: namespace, name: name, key: key)
+            try await client.deleteConfigMapKey(namespace: namespace, name: name, key: key,
+                                                resourceVersion: version)
             showToast("\(key) deleted")
             await loadConfigMapData()
             await refreshCurrentResource()
         } catch {
-            showToast("Delete failed: \(error.localizedDescription)", isError: true)
+            if case K8sError.requestFailed(409, _) = error {
+                await reportConfigMapConflict(name: name, key: key)
+            } else {
+                showToast("Delete failed: \(error.localizedDescription)", isError: true)
+            }
         }
     }
 
@@ -1324,6 +1428,12 @@ final class AppState {
         }
         if var metadata = object["metadata"] as? [String: Any] {
             metadata.removeValue(forKey: "managedFields")
+            // `kubectl apply` keeps a full copy of the secret in this note.
+            let lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
+            if redactingData, var notes = metadata["annotations"] as? [String: Any], notes[lastApplied] != nil {
+                notes[lastApplied] = "‹hidden — it repeats this secret's values›"
+                metadata["annotations"] = notes
+            }
             object["metadata"] = metadata
         }
         if redactingData {
@@ -1467,7 +1577,10 @@ final class AppState {
         // every secret opened from an all-namespace list read as empty.
         guard let secret = selectedSecret else { return }
         let ns = secret.namespace
+        secretLoad += 1
+        let load = secretLoad
         loadingData = true
+        secretLoadError = nil
         do {
             let result = try await client.getSecretData(namespace: ns, name: secret.name)
             // Decrypted values under the wrong name is the worst version of this
@@ -1475,10 +1588,7 @@ final class AppState {
             // were shown its contents as though they belonged to the one named on
             // screen. `secretResourceVersion` is the save's precondition, so it
             // has to describe the same secret as the values beside it.
-            guard isStillSelected(kind: "Secret", name: secret.name, namespace: ns) else {
-                loadingData = false
-                return
-            }
+            guard load == secretLoad else { return }
             secretData = result.items
             secretResourceVersion = result.resourceVersion
             let key = secretKey(secret)
@@ -1493,6 +1603,13 @@ final class AppState {
                 showToast("Restored \(changeCount) unapplied change\(changeCount == 1 ? "" : "s") to \(secret.name) in \(ns).")
             }
         } catch {
+            guard load == secretLoad else { return }
+            // Nothing read means nothing to show. Staged edits (if any) stay,
+            // with the values and version they were made against.
+            if !hasChanges {
+                dropSecretValues()
+                secretLoadError = error.localizedDescription
+            }
             showToast("Failed to load secret data: \(error.localizedDescription)", isError: true)
         }
         loadingData = false
@@ -1500,17 +1617,26 @@ final class AppState {
 
     // MARK: - Bulk Import
 
-    func bulkImport(pairs: [(String, String)], replace: Bool) {
+    func bulkImport(pairs imported: [(String, String)], replace: Bool) {
+        // A binary value can't come from text, and the text older exports wrote
+        // in its place is not a value: neither may touch what is stored.
+        let locked = Set(secretData.filter(\.isBinary).map(\.key))
+        let pairs = imported.filter { !locked.contains($0.0) && !K8sKeyValue.isBinaryPlaceholder($0.1) }
+        let skipped = imported.count - pairs.count
+        let skippedNote = skipped == 0 ? "" : " · \(skipped) binary value\(skipped == 1 ? "" : "s") left as \(skipped == 1 ? "it is" : "they are")"
+
         if replace {
             // Mark all existing keys for deletion
-            for kv in secretData {
-                if !pairs.contains(where: { $0.0 == kv.key }) {
+            for kv in secretData where !kv.isBinary {
+                if !imported.contains(where: { $0.0 == kv.key }) {
                     deletions.insert(kv.key)
+                    modifications.removeValue(forKey: kv.key)
                 }
             }
         }
         var staged = 0
         for (key, value) in pairs {
+            deletions.remove(key)
             if secretData.contains(where: { $0.key == key }) {
                 modifications[key] = value
             } else {
@@ -1523,9 +1649,9 @@ final class AppState {
         // nothing is written until Apply, but the user should see the scope now
         // rather than discovering it in the confirmation dialog.
         if replace && !deletions.isEmpty {
-            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") · \(deletions.count) existing key\(deletions.count == 1 ? "" : "s") marked for deletion")
+            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") · \(deletions.count) existing key\(deletions.count == 1 ? "" : "s") marked for deletion\(skippedNote)")
         } else {
-            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") — review, then Apply")
+            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") — review, then Apply\(skippedNote)")
         }
     }
 
@@ -1556,6 +1682,8 @@ final class AppState {
 
     func loadRawYAML(apiPath: String) async {
         yamlResourcePath = apiPath
+        let loadContext = context
+        yamlContext = loadContext
         loadingYAML = true
         do {
             let data = try await client.getRawResource(path: apiPath)
@@ -1573,10 +1701,10 @@ final class AppState {
             // the editor would be showing one resource while aimed at another.
             // The API server rejects a name mismatch, but the editor should never
             // get into that state to begin with.
-            guard yamlResourcePath == apiPath else { return }
+            guard yamlResourcePath == apiPath, context == loadContext else { return }
             rawYAML = YAMLSerializer.serialize(json)
         } catch {
-            guard yamlResourcePath == apiPath else { return }
+            guard yamlResourcePath == apiPath, context == loadContext else { return }
             rawYAML = "# Error loading resource: \(error.localizedDescription)"
         }
         loadingYAML = false
@@ -1619,16 +1747,25 @@ final class AppState {
             return
         }
 
+        let path = yamlResourcePath
+        let applyContext = context
+        let removed = Self.dataKeysRemoved(from: rawYAML, to: text)
         confirm(
             title: "Replace this resource?",
             message: "The edited YAML will replace the live object in full. Fields you removed will be removed from the cluster."
+                + (removed.isEmpty ? "" : "\n\nKeys that will be deleted: \(removed.joined(separator: ", ")).")
                 + productionWarning,
             confirmLabel: "Apply",
             destructive: true
         ) { [weak self] in
             guard let self else { return }
-            let path = self.yamlResourcePath
+            // Only the object that was asked about, in the cluster it was in.
+            guard self.yamlResourcePath == path, self.context == applyContext else { return }
             if await self.applyRawYAML(text) {
+                guard self.context == applyContext else {
+                    self.yamlDrafts["\(applyContext)|\(path)"] = nil
+                    return
+                }
                 // Applied: the draft is spent. Reload so a reopened editor
                 // starts from the new resourceVersion, not the one just used.
                 self.yamlDraft = nil
@@ -1638,10 +1775,25 @@ final class AppState {
         }
     }
 
+    /// Keys in `old`'s data that `new` no longer has.
+    nonisolated static func dataKeysRemoved(from old: String, to new: String) -> [String] {
+        func keys(_ yaml: YAMLValue, _ section: String) -> Set<String> {
+            Set((yaml[section]?.mapValue ?? [:]).keys)
+        }
+        let after = YAMLParser.parse(new)
+        return keys(YAMLParser.parse(old), "data")
+            .subtracting(keys(after, "data")).subtracting(keys(after, "stringData")).sorted()
+    }
+
     /// PUT `text` to `yamlResourcePath`. Returns whether it landed.
     @discardableResult
     func applyRawYAML(_ text: String) async -> Bool {
         guard !yamlResourcePath.isEmpty else { return false }
+        guard yamlContext == context, connectionState == .connected else {
+            showToast("You are no longer connected to the cluster this was opened from, so nothing was applied.",
+                      isError: true)
+            return false
+        }
 
         // The parser handles a subset of YAML. Anything outside it would be applied
         // to a live resource in a shape the user didn't write, so refuse instead.
@@ -2318,6 +2470,10 @@ final class AppState {
     }
 
     func stageEdit(key: String, value: String) {
+        if secretData.contains(where: { $0.key == key && $0.isBinary }) {
+            showToast("\(key) is binary and can't be edited as text", isError: true)
+            return
+        }
         // Check if it's a new key
         if additions[key] != nil {
             additions[key] = value
@@ -2391,6 +2547,11 @@ final class AppState {
         guard let secret = selectedSecret else { return }
         let ns = secret.namespace
         guard hasChanges else { return }
+        // Without the values there is no version to check the write against.
+        guard secretIsLoaded else {
+            showToast("\(secret.name) hasn't loaded, so nothing was applied.", isError: true)
+            return
+        }
         saving = true
         defer { saving = false }
 
@@ -2545,6 +2706,7 @@ struct DisplayKV: Identifiable, Hashable {
     let value: String
     var originalValue: String?
     let status: Status
+    var isBinary = false
 
     enum Status { case none, modified, added, deleted }
 }
