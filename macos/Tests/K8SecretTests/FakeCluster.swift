@@ -22,6 +22,8 @@ final class FakeCluster: @unchecked Sendable {
     private var seen: [Request] = []
     private var open: [NWConnection] = []
     private let answer: (String, String) -> Reply
+    /// Lists are answered, but watching them is refused.
+    var refusesWatch = false
 
     /// `answer` gets the method and the path without its query.
     init(_ answer: @escaping (String, String) -> Reply) throws {
@@ -69,7 +71,8 @@ final class FakeCluster: @unchecked Sendable {
                     let words = lines[0].split(separator: " ").map(String.init)
                     let path = words[1].components(separatedBy: "?")[0]
                     self.seen.append(Request(method: words[0], path: path, authorization: header("authorization")))
-                    self.reply(self.answer(words[0], path), on: connection)
+                    let refused = self.refusesWatch && words[1].contains("watch=true")
+                    self.reply(refused ? Self.forbidden : self.answer(words[0], path), on: connection)
                 }
             }
             if !done { self.read(connection, buffer) }

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import K8Secret
 
@@ -117,6 +118,69 @@ final class LimitedRightsTests: FakeClusterTestCase {
         XCTAssertEqual(K8sError.requestFailed(502, "Bad gateway").localizedDescription, "HTTP 502: Bad gateway")
         state.stopDestinationPolling()
         state.stopMetricsPolling()
+    }
+
+    /// "Reconnecting…" stood on every screen for ever after one refused pod list.
+    func testARefusedPodListDoesNotClaimToReconnect() async throws {
+        nonisolated(unsafe) var refused = true
+        let cluster = try fake { method, path in
+            path.hasSuffix("/pods") && refused ? FakeCluster.forbidden : FakeCluster.openCluster(method, path)
+        }
+        cluster.refusesWatch = true
+        try useContexts([("limited", cluster.server, "shop")])
+        let state = AppState()
+        await state.connect()
+        await state.selectNamespaceScope(all: false)
+        await state.selectDestination(.resource(.pods))
+        try await eventually("the watch gives up") { state.liveUpdatesRefused }
+        XCTAssertEqual(state.liveUpdatesProblem, "Not updating")
+        let asked = cluster.paths.filter { $0.hasSuffix("/pods") }.count
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(cluster.paths.filter { $0.hasSuffix("/pods") }.count, asked, "a refusal is not asked again")
+
+        let before = Date()
+        await state.selectDestination(.resource(.secrets))
+        XCTAssertNil(state.liveUpdatesProblem)
+        XCTAssertGreaterThan(try XCTUnwrap(state.lastUpdated), before)
+
+        // Rights given meanwhile: a refresh is enough to start again. This
+        // login may list but not watch, which is no fault to report either.
+        await state.selectDestination(.resource(.pods))
+        try await eventually("refused again") { state.liveUpdatesRefused }
+        refused = false
+        await state.refreshCurrentResource()
+        XCTAssertNil(state.listFailure(for: .pods))
+        let listed = cluster.paths.filter { $0.hasSuffix("/pods") }.count
+        try await eventually("it tries to watch") {
+            cluster.paths.filter { $0.hasSuffix("/pods") }.count >= listed + 2 }
+        let settled = cluster.paths.filter { $0.hasSuffix("/pods") }.count
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertNil(state.liveUpdatesProblem)
+        XCTAssertEqual(cluster.paths.filter { $0.hasSuffix("/pods") }.count, settled, "one list every ten seconds")
+        state.stopMetricsPolling()
+        state.stopDestinationPolling()
+    }
+
+    /// The API puts the reason at the end, which three lines cut off.
+    func testALongErrorIsShownToItsEnd() {
+        let message = "Failed to apply YAML — your edits are still in the editor. HTTP 403: secrets \"payment-provider-credentials\" is forbidden: User \"system:serviceaccount:payments:limited-login\" cannot update resource \"secrets\" in API group \"\" in the namespace \"payments\""
+        func size(_ message: String, error: Bool) -> CGSize {
+            NSHostingController(rootView: ToastView(message: message, isError: error, onClose: {}))
+                .sizeThatFits(in: CGSize(width: 360, height: 1000))
+        }
+        let line = size("Saved", error: true).height
+        XCTAssertGreaterThan(size(message, error: true).height, line + 5 * 14, "six lines or more")
+        XCTAssertLessThan(size(message, error: false).height, line + 3 * 16)
+        if let out = ProcessInfo.processInfo.environment["TOAST_PNG"] {
+            let view = NSHostingView(rootView: VStack(alignment: .trailing, spacing: 20) {
+                ToastView(message: message, isError: true, onClose: {})
+                ToastView(message: "Created configmap web", isError: false)
+            }.padding(20))
+            view.frame = NSRect(x: 0, y: 0, width: 440, height: 260)
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
     }
 
     func testUsesDefaultWhenTheContextNamesNoNamespace() async throws {

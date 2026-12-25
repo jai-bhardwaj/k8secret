@@ -409,6 +409,14 @@ final class AppState {
     // flowing.
     var lastUpdated: Date?
     var liveUpdatesInterrupted = false
+    /// The login may not read this list, so nothing is updating or reconnecting.
+    var liveUpdatesRefused = false
+
+    /// What the status bar says when updates are not flowing; nil when they are.
+    var liveUpdatesProblem: String? {
+        if liveUpdatesRefused { return "Not updating" }
+        return liveUpdatesInterrupted ? "Live updates reconnecting…" : nil
+    }
 
     // Loading states
     var loadingSecrets = false
@@ -1161,6 +1169,7 @@ final class AppState {
         func stamp() {
             listScopeStamp[type] = scope
             listFailures[type] = nil
+            lastUpdated = Date()
         }
         switch type {
         case .secrets:
@@ -1210,7 +1219,10 @@ final class AppState {
                 loadingPods = false
                 // A manual refresh re-lists, but the watch is already delivering
                 // changes — restarting it would drop the stream and re-list again.
-                if restartWatch { startMetricsPolling() }
+                // Unless it gave up on a refusal, which may be over by now.
+                if stillCurrent(), selectedResourceType == .pods, restartWatch || liveUpdatesRefused {
+                    startMetricsPolling()
+                }
             }
         case .services:
             stopMetricsPolling()
@@ -2005,23 +2017,36 @@ final class AppState {
                         continue
                     }
 
-                    try await self.client.watchPods(namespace: ns.name, resourceVersion: version) { event in
-                        // This hop is an unstructured Task, so it does not inherit
-                        // the watch's cancellation: events already in the callback
-                        // still ran after the watch was torn down, applying one
-                        // namespace's pod changes to whatever namespace had since
-                        // been opened. The namespace it was started for is the
-                        // only thing that makes it safe to apply.
-                        Task { @MainActor [weak self] in
-                            guard let self, self.selectedNamespace?.name == ns.name else { return }
-                            self.apply(event)
+                    do {
+                        try await self.client.watchPods(namespace: ns.name, resourceVersion: version) { event in
+                            // This hop is an unstructured Task, so it does not inherit
+                            // the watch's cancellation: events already in the callback
+                            // still ran after the watch was torn down, applying one
+                            // namespace's pod changes to whatever namespace had since
+                            // been opened. The namespace it was started for is the
+                            // only thing that makes it safe to apply.
+                            Task { @MainActor [weak self] in
+                                guard let self, self.selectedNamespace?.name == ns.name else { return }
+                                self.apply(event)
+                            }
                         }
+                    } catch K8sError.requestFailed(403, _) {
+                        // May list pods but not watch them: re-list instead.
+                        try? await Task.sleep(for: .seconds(10))
+                        continue
                     }
                     // A watch ends normally when the server's timeout elapses; loop
                     // around and start a fresh one.
                 } catch is K8sClient.WatchExpired {
                     // resourceVersion aged out — re-list immediately, no backoff.
                     continue
+                } catch K8sError.requestFailed(403, _) {
+                    // Asking again gets the same answer. A refresh, or opening
+                    // the screen again, starts over.
+                    guard !Task.isCancelled else { return }
+                    self.liveUpdatesInterrupted = false
+                    self.liveUpdatesRefused = true
+                    return
                 } catch {
                     if Task.isCancelled { return }
                     // Surface the gap rather than quietly showing stale rows.
@@ -2090,6 +2115,9 @@ final class AppState {
         metricsPollTask = nil
         podWatchTask?.cancel()
         podWatchTask = nil
+        // Said about the watch that just ended, not about the next screen.
+        liveUpdatesInterrupted = false
+        liveUpdatesRefused = false
     }
 
     // MARK: - Cluster Metrics
@@ -2521,7 +2549,6 @@ final class AppState {
         if let ing = selectedIngress, let updated = ingresses.first(where: { $0.id == ing.id }) {
             selectedIngress = updated
         }
-        lastUpdated = Date()
     }
 
     func stageEdit(key: String, value: String) {

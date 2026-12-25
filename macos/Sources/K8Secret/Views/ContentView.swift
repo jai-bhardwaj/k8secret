@@ -1682,9 +1682,15 @@ struct ToastView: View {
                 .fill(isError ? Theme.bad(scheme) : Theme.ok(scheme))
                 .frame(width: 3)
                 .padding(.vertical, 2)
-            Text(message)
+            // One line hugs its words; more than that wraps, and the box is
+            // measured with the wrapped text, or the text runs out of it.
+            ViewThatFits(in: .horizontal) {
+                Text(message).lineLimit(1)
+                // An error stays until closed, and the API puts the reason last.
+                Text(message).lineLimit(isError ? 12 : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
                 .font(.system(size: 12.5))
-                .lineLimit(3)
                 .padding(.leading, 12)
                 .padding(.trailing, onClose == nil ? 12 : 4)
                 .padding(.vertical, 10)
@@ -1702,8 +1708,7 @@ struct ToastView: View {
                 .accessibilityLabel("Close error")
             }
         }
-        .frame(maxWidth: 360, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: true)
+        .fixedSize(horizontal: false, vertical: true)
         .background {
             // Glass toast: material + veil, colors scheme-resolved by hand
             // because this subtree renders detached (see `scheme` above).
@@ -1720,6 +1725,7 @@ struct ToastView: View {
                 )
         }
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .frame(maxWidth: 360, alignment: .trailing)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(isError ? "Error" : "Done"): \(message)")
     }
