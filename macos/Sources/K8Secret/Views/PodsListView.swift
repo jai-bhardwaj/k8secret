@@ -69,7 +69,7 @@ struct PodsListView: View {
             .padding(.bottom, 6)
         }
         List(state.filteredPods) { pod in
-            PodRow(pod: pod, metrics: state.metrics(for: pod.name),
+            PodRow(pod: pod, metrics: state.metrics(for: pod),
                    showNamespace: state.allNamespaces)
                 .vnextRow(isSelected: state.selectedPod?.id == pod.id, hoverKey: pod.name)
                 .onTapGesture { state.selectedPod = pod }

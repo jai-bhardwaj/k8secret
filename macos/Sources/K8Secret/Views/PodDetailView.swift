@@ -243,7 +243,7 @@ struct PodDetailView: View {
             StatCard(label: "Ready", value: pod.ready, mono: true)
             StatCard(label: "Restarts", value: "\(pod.restarts)",
                      valueColor: pod.restarts > 5 ? Theme.bad : (pod.restarts > 0 ? Theme.warn : nil))
-            let m = state.metrics(for: pod.name)
+            let m = state.metrics(for: pod)
             StatCard(label: "CPU", value: m?.totalCPU ?? "—", mono: true, valueColor: m == nil ? nil : Theme.cpu)
             StatCard(label: "Memory", value: m?.totalMemory ?? "—", mono: true, valueColor: m == nil ? nil : Theme.memory)
         }

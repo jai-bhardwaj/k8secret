@@ -506,6 +506,7 @@ extension K8sPod {
 struct PodMetrics: Hashable {
     let name: String
     let containers: [ContainerMetrics]
+    var namespace = ""
 
     var totalCPU: String {
         let total = containers.reduce(0) { $0 + parseCPU($1.cpu) }
@@ -1157,8 +1158,10 @@ actor K8sClient {
 
     // MARK: - Pod Metrics
 
-    func getPodMetrics(namespace: String) async throws -> [PodMetrics] {
-        let items = try await listItems(basePath: "/apis/metrics.k8s.io/v1beta1/namespaces/\(Self.encodePath(namespace))/pods")
+    /// nil reads every namespace, in one request.
+    func getPodMetrics(namespace: String?) async throws -> [PodMetrics] {
+        let items = try await listItems(
+            basePath: Self.collectionPath("/apis/metrics.k8s.io/v1beta1", "pods", namespace: namespace))
 
         return items.compactMap { item in
             guard let meta = item["metadata"] as? [String: Any],
@@ -1174,7 +1177,7 @@ actor K8sClient {
                     memory: usage["memory"] ?? "0"
                 )
             }
-            return PodMetrics(name: name, containers: cms)
+            return PodMetrics(name: name, containers: cms, namespace: meta["namespace"] as? String ?? "")
         }
     }
 

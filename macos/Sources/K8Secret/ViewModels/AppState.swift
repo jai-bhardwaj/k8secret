@@ -125,7 +125,7 @@ final class AppState {
     var secretResourceVersion: String?
     var deployments: [K8sDeployment] = []
     var pods: [K8sPod] = []
-    var podMetrics: [String: PodMetrics] = [:]  // keyed by pod name
+    var podMetrics: [String: PodMetrics] = [:]  // keyed by pod id, "namespace/name"
     var services: [K8sService] = []
     var configMaps: [K8sConfigMap] = []
     var cronJobs: [K8sCronJob] = []
@@ -642,8 +642,8 @@ final class AppState {
     }
 
     /// Get metrics for a specific pod
-    func metrics(for podName: String) -> PodMetrics? {
-        podMetrics[podName]
+    func metrics(for pod: K8sPod) -> PodMetrics? {
+        podMetrics[pod.id]
     }
 
     var displayedKVs: [DisplayKV] {
@@ -1199,6 +1199,10 @@ final class AppState {
                  if stillCurrent() { setIfChanged(\.deployments, listed); stamp() } }
             catch { failed(error) }
             loadingDeployments = false
+            if stillCurrent(), selectedDestination == .resource(.deployments) {
+                await loadDeploymentUsage()
+                if stillCurrent(), selectedDestination == .resource(.deployments) { startUsagePolling() }
+            }
         case .pods:
             loadingPods = true
             if wasAll {
@@ -1209,13 +1213,9 @@ final class AppState {
                 do {
                     let listed = try await listScoped { [client] in try await client.listPods(namespace: $0) }
                     if stillCurrent() { setIfChanged(\.pods, listed); stamp() }
-                    var merged: [String: PodMetrics] = [:]
-                    for name in scopedNamespaceNames {
-                        if let metrics = try? await client.getPodMetrics(namespace: name) {
-                            for m in metrics { merged[m.name] = m }
-                        }
+                    if let metrics = try? await client.getPodMetrics(namespace: nil), stillCurrent() {
+                        setIfChanged(\.podMetrics, Self.byPod(metrics))
                     }
-                    if stillCurrent() { setIfChanged(\.podMetrics, merged) }
                 }
                 catch { failed(error) }
                 loadingPods = false
@@ -1227,7 +1227,7 @@ final class AppState {
                     let page = try await client.listPodsWithVersion(namespace: ns.name)
                     if stillCurrent() { setIfChanged(\.pods, page.pods); stamp() }
                     if let metrics = try? await client.getPodMetrics(namespace: ns.name), stillCurrent() {
-                        setIfChanged(\.podMetrics, Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) }))
+                        setIfChanged(\.podMetrics, Self.byPod(metrics))
                     }
                 }
                 catch { failed(error) }
@@ -1995,14 +1995,53 @@ final class AppState {
                       self.selectedResourceType == .pods else { break }
 
                 if let metrics = try? await self.client.getPodMetrics(namespace: ns.name) {
-                    // Namespace can change while this is in flight, and pod
-                    // metrics key on bare name — so one namespace's readings can
-                    // land against another's identically-named pods.
+                    // Namespace can change while this is in flight.
                     guard !Task.isCancelled, self.selectedNamespace?.name == ns.name else { break }
-                    let updated = Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) })
+                    let updated = Self.byPod(metrics)
                     if updated != self.podMetrics { self.podMetrics = updated }
                     self.lastUpdated = Date()
                 }
+            }
+        }
+    }
+
+    private static func byPod(_ metrics: [PodMetrics]) -> [String: PodMetrics] {
+        Dictionary(metrics.map { ("\($0.namespace)/\($0.name)", $0) }) { _, last in last }
+    }
+
+    /// What a deployment uses is the sum over its pods, so the Deployments
+    /// screen needs both the pods and their readings. Neither is this screen's
+    /// own list: when one can't be read, the rows show no usage figures.
+    @discardableResult
+    private func loadDeploymentUsage() async -> Bool {
+        let scope = currentScopeKey, attempt = connectAttempt
+        guard allNamespaces || selectedNamespace != nil else { return false }
+        let ns = allNamespaces ? nil : selectedNamespace?.name
+        async let podRead = try? client.listPods(namespace: ns)
+        async let metricsRead = try? client.getPodMetrics(namespace: ns)
+        let (listed, metrics) = await (podRead, metricsRead)
+        guard !Task.isCancelled, attempt == connectAttempt, scope == currentScopeKey,
+              selectedDestination == .resource(.deployments) else { return false }
+        if let listed {
+            setIfChanged(\.pods, listed)
+            listScopeStamp[.pods] = scope
+            listFailures[.pods] = nil
+        }
+        // No reading is no figure, rather than the last one for ever.
+        setIfChanged(\.podMetrics, Self.byPod(metrics ?? []))
+        return listed != nil && metrics != nil
+    }
+
+    /// Every 15 seconds, as often as metrics-server measures. Ends when the
+    /// cluster has no readings to give; a refresh of the screen starts it again.
+    private func startUsagePolling() {
+        stopMetricsPolling()
+        metricsPollTask = Task { [weak self] in
+            var misses = 0
+            while !Task.isCancelled, misses < 3 {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self else { return }
+                misses = await self.loadDeploymentUsage() ? 0 : misses + 1
             }
         }
     }
@@ -2219,7 +2258,7 @@ final class AppState {
     /// Summed live CPU/memory across a deployment's pods; nil until metrics
     /// are known, so the UI can simply omit the chips.
     func aggregateMetrics(of dep: K8sDeployment) -> (cpu: String, mem: String)? {
-        let ms = pods(of: dep).compactMap { metrics(for: $0.name) }
+        let ms = pods(of: dep).compactMap { metrics(for: $0) }
         guard !ms.isEmpty else { return nil }
         let millis = ms.reduce(0) { $0 + $1.cpuMillis }
         let ki = ms.reduce(0) { $0 + $1.memoryKi }

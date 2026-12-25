@@ -131,7 +131,8 @@ struct DeploymentRow: View {
                 if let agg = state.aggregateMetrics(of: deployment) {
                     MetricChip(icon: "cpu", text: agg.cpu, hue: Theme.cpu)
                     MetricChip(icon: "memorychip", text: agg.mem, hue: Theme.memory)
-                } else {
+                } else if deployment.replicas == 0, deployment.readyReplicas == 0 {
+                    // Said only when nothing runs. Without a reading, say nothing.
                     MetricChip(icon: "moon.zzz", text: "no usage", hue: nil)
                 }
                 Spacer(minLength: 4)

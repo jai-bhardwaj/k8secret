@@ -143,6 +143,48 @@ final class LimitedRightsTests: FakeClusterTestCase {
         state.stopMetricsPolling()
     }
 
+    /// Every deployment said "no usage", also where the cluster measures it.
+    func testDeploymentsShowWhatTheirPodsUse() async throws {
+        func pod(_ name: String, _ ns: String) -> [String: Any] {
+            ["metadata": ["name": name, "namespace": ns, "ownerReferences": [["kind": "ReplicaSet", "name": "web-abc"]]],
+             "spec": ["containers": [["name": "web"]]], "status": ["phase": "Running"]]
+        }
+        func reading(_ name: String, _ ns: String, _ cpu: String) -> [String: Any] {
+            ["metadata": ["name": name, "namespace": ns], "containers": [["name": "web", "usage": ["cpu": cpu, "memory": "10Mi"]]]]
+        }
+        nonisolated(unsafe) var measured = true
+        let cluster = try fake { method, path in
+            if path == "/apis/metrics.k8s.io/v1beta1/pods" {
+                // The same pod name in two namespaces, as "db-0" often is.
+                return measured ? .json(200, FakeCluster.list([reading("web-abc-1", "shop", "20m"), reading("web-abc-2", "shop", "5m"),
+                                                               reading("web-abc-1", "bank", "700m")])) : FakeCluster.forbidden
+            }
+            if path.hasSuffix("/pods") {
+                return .json(200, FakeCluster.list([pod("web-abc-1", "shop"), pod("web-abc-2", "shop"), pod("web-abc-1", "bank")]))
+            }
+            if path.hasSuffix("/deployments") {
+                return .json(200, FakeCluster.list([FakeCluster.deployment("web", in: "shop"), FakeCluster.deployment("web", in: "bank")]))
+            }
+            return FakeCluster.openCluster(method, path)
+        }
+        try useContexts([("open", cluster.server, nil)])
+        let state = AppState()
+        await state.connect()
+        await state.selectDestination(.resource(.deployments))
+        XCTAssertEqual(state.deployments.count, 2)
+        let used = Dictionary(uniqueKeysWithValues: state.deployments.map { ($0.namespace, state.aggregateMetrics(of: $0)) })
+        XCTAssertEqual(used["shop"]??.cpu, "25m")
+        XCTAssertEqual(used["shop"]??.mem, "20Mi")
+        XCTAssertEqual(used["bank"]??.cpu, "700m")
+
+        measured = false
+        await state.refreshCurrentResource()
+        XCTAssertNil(state.aggregateMetrics(of: state.deployments[0]), "an old figure is not shown as today's")
+        XCTAssertNil(state.toastMessage, "a cluster that doesn't measure is no fault")
+        state.stopMetricsPolling()
+        state.stopDestinationPolling()
+    }
+
     /// "Reconnecting…" stood on every screen for ever after one refused pod list.
     func testARefusedPodListDoesNotClaimToReconnect() async throws {
         nonisolated(unsafe) var refused = true

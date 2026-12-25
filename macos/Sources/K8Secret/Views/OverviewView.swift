@@ -80,7 +80,7 @@ struct OverviewView: View {
 
     private var topCPU: [(pod: K8sPod, cpu: Int)] {
         pods.compactMap { pod in
-            state.metrics(for: pod.name).map { (pod, $0.cpuMillis) }
+            state.metrics(for: pod).map { (pod, $0.cpuMillis) }
         }
         .sorted { $0.1 > $1.1 }
         .prefix(5)
