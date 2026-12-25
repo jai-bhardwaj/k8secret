@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Everything needed to place a K8Secret connection failure, in one paste.
+# Everything needed to place a connection failure, in one paste.
 #
 # A cluster that connects on one Mac and not another is almost always something
 # about the machine: its macOS, its openssl, a kubeconfig naming files that live
 # somewhere else, or a TLS version the two ends negotiate differently.
 #
-#   ./macos/scripts/diagnose.sh                 # /Applications/K8Secret.app
-#   ./macos/scripts/diagnose.sh /path/to/K8Secret.app
+#   ./macos/scripts/diagnose.sh                 # the installed app
+#   ./macos/scripts/diagnose.sh /path/to/the.app
 #
 # Needs nothing installed beyond kubectl and the openssl macOS already ships.
 # Prints versions, hostnames, validity dates and which files exist — never a
@@ -15,12 +15,17 @@
 
 set -uo pipefail
 
-APP="${1:-/Applications/K8Secret.app}"
+NAME="$(sed -n 's/.*static let appName = "\(.*\)".*/\1/p' \
+  "$(dirname "$0")/../Sources/K8Secret/AppConstants.swift" 2>/dev/null)"
+NAME="${NAME:-K8Secret}"
+APP="${1:-/Applications/$NAME.app}"
+# An install that updated itself across the rename still has the old file name.
+[ -n "${1:-}" ] || [ -d "$APP" ] || APP="/Applications/K8Secret.app"
 BIN="$APP/Contents/MacOS/k8secret"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
-echo "K8Secret:  $(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "not installed at $APP")"
+echo "$NAME:  $(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "not installed at $APP")"
 echo "macOS:     $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
 echo "openssl:   $(/usr/bin/openssl version 2>&1)"
 echo "kubectl:   $(kubectl version --client -o json 2>/dev/null | sed -n 's/.*"gitVersion": "\([^"]*\)".*/\1/p' | head -1 || echo 'not installed')"
@@ -67,14 +72,14 @@ if [ -n "$SERVER" ]; then
     if printf '%s' "$OUT" | grep -q "Acceptable client certificate CA names"; then ASKS=yes; else ASKS=no; fi
     echo "  ${VERSION}: protocol=${PROTO:-could-not-connect}  requests-client-certificate=${ASKS}"
   done
-  echo "  (yes at 1.2 and no at 1.3 means this cluster needs K8Secret's TLS 1.2 cap)"
+  echo "  (yes at 1.2 and no at 1.3 means this cluster needs the app's TLS 1.2 cap)"
 fi
 
 echo
 echo "--- the app's own handshake ---"
 if [ ! -x "$BIN" ]; then
   echo "  no executable at $BIN"
-  echo "  pass the app's path as the first argument, e.g. ./diagnose.sh ~/Downloads/K8Secret.app"
+  echo "  pass the app's path as the first argument, e.g. ./diagnose.sh ~/Downloads/$NAME.app"
   exit 1
 fi
 
@@ -85,7 +90,7 @@ if ! kill -0 "$PID" 2>/dev/null; then
   echo "  the app exited within 3 seconds. Everything it printed:"
   sed 's/^/    /' "$LOG" | head -20
   echo "  (a GUI app quitting immediately usually means macOS blocked it —"
-  echo "   try opening K8Secret normally once, then run this again)"
+  echo "   try opening the app normally once, then run this again)"
   exit 1
 fi
 sleep 27

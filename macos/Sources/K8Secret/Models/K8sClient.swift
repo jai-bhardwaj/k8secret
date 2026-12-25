@@ -48,7 +48,7 @@ enum K8sError: LocalizedError {
         case .noCluster: return "Cluster not found for current context"
         case .noUser: return "User not found for current context"
         case .contextMissing(let name):
-            return "The cluster \"\(name)\" is no longer in your kubeconfig, so K8Secret did not connect. Choose another cluster."
+            return "The cluster \"\(name)\" is no longer in your kubeconfig, so \(AppConstants.appName) did not connect. Choose another cluster."
         case .clusterSwitched(let writing):
             return writing ? "You switched cluster; check whether the change was made." : "You switched cluster."
         case .jobStartUnanswered: return "No answer; check the jobs list before trying again."
@@ -1781,7 +1781,7 @@ actor K8sClient {
                    let tlsDelegate = session.delegate as? K8sTLSDelegate,
                    tlsDelegate.clientCertificateUnavailable {
                     throw K8sError.authFailed(
-                        "This cluster authenticates with a client certificate, and K8Secret "
+                        "This cluster authenticates with a client certificate, and \(AppConstants.appName) "
                         + "could not build a usable identity from the certificate and key in "
                         + "your kubeconfig. Check that client-certificate-data and "
                         + "client-key-data decode to a matching pair, or use a token instead: "
@@ -1818,7 +1818,7 @@ actor K8sClient {
                 // error, so this cannot be keyed on the TLS code. It is keyed on
                 // having actually recorded a refusal, which nothing else sets.
                 if let refusal = tlsDelegate.handshakeRefusal {
-                    throw K8sError.networkError("K8Secret closed the connection: \(refusal).")
+                    throw K8sError.networkError("\(AppConstants.appName) closed the connection: \(refusal).")
                 }
                 guard ns.code == NSURLErrorSecureConnectionFailed else {
                     throw K8sError.networkError(error.localizedDescription)
@@ -2814,7 +2814,7 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
             if let keychain = TransientKeychain.shared.get() {
                 options[kSecImportExportKeychain as String] = keychain
                 if let access = TransientKeychain.shared.promptlessAccess(
-                    label: "K8Secret client certificate") {
+                    label: "\(AppConstants.appName) client certificate") {
                     options[kSecImportExportAccess as String] = access
                 }
                 k8sTrace("    createIdentity: macOS 14 — importing into this process's own keychain")

@@ -113,8 +113,8 @@ final class UpdateChecker {
         return .allowed(url: url, sha256: digest)
     }
 
-    /// `https://github.com/jai-bhardwaj/k8secret/releases/download/<tag>/<file>.dmg`
-    /// and nothing else. Anyone can publish a release on github.com, so the host
+    /// `https://github.com/jai-bhardwaj/lanternhex/releases/download/<tag>/<file>.dmg`,
+    /// the same under the project's old name, and nothing else. Anyone can publish a release on github.com, so the host
     /// alone says nothing about who made the file.
     nonisolated static func isOurRelease(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -126,8 +126,8 @@ final class UpdateChecker {
         // Compared piece by piece in the encoded form, so that "..", "%2e%2e"
         // and "%2F" cannot walk out of the project after the check.
         let path = parts.percentEncodedPath
-        guard path.hasPrefix(AppConstants.releaseDownloadPath) else { return false }
-        let rest = path.dropFirst(AppConstants.releaseDownloadPath.count)
+        guard let ours = AppConstants.releaseDownloadPaths.first(where: path.hasPrefix) else { return false }
+        let rest = path.dropFirst(ours.count)
             .split(separator: "/", omittingEmptySubsequences: false)
         let plain = CharacterSet(charactersIn:
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_")
@@ -312,7 +312,7 @@ final class UpdateChecker {
             return url
         }
         // Fallback: standard install location
-        return URL(fileURLWithPath: "/Applications/K8Secret.app")
+        return URL(fileURLWithPath: "/Applications/\(AppConstants.appName).app")
     }
 
     // MARK: - Gatekeeper

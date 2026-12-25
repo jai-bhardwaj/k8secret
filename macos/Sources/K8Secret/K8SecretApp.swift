@@ -90,6 +90,17 @@ struct K8SecretApp: App {
         }
     }
 
+    /// The trademark notice, shown under the version in the About window.
+    static var aboutCredits: NSAttributedString {
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        return NSAttributedString(string: AppConstants.trademarkNotice, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: centred,
+        ])
+    }
+
     var body: some Scene {
         // Default window — connects to last-used or current context
         WindowGroup(id: "cluster") {
@@ -103,10 +114,11 @@ struct K8SecretApp: App {
             WindowCommands()
             ClusterCommands()
             CommandGroup(replacing: .appInfo) {
-                Button("About K8Secret") {
+                Button("About \(AppConstants.appName)") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
-                        NSApplication.AboutPanelOptionKey.applicationName: "K8Secret",
+                        NSApplication.AboutPanelOptionKey.applicationName: AppConstants.appName,
                         NSApplication.AboutPanelOptionKey.applicationVersion: AppConstants.version,
+                        NSApplication.AboutPanelOptionKey.credits: Self.aboutCredits,
                     ])
                 }
 
@@ -265,11 +277,11 @@ struct ClusterWindow: View {
     private var windowTitle: String {
         switch state.connectionState {
         case .connected:
-            return state.context.isEmpty ? "K8Secret" : "K8Secret — \(state.context)"
+            return state.context.isEmpty ? AppConstants.appName : "\(AppConstants.appName) — \(state.context)"
         case .connecting:
-            return "K8Secret — Connecting…"
+            return "\(AppConstants.appName) — Connecting…"
         case .disconnected:
-            return "K8Secret — Disconnected"
+            return "\(AppConstants.appName) — Disconnected"
         }
     }
 }

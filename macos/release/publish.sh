@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build, package, and publish a new K8Secret release to GitHub Releases.
+# Build, package, and publish a new release of the app to GitHub Releases.
 #
 # This script is self-contained: it builds the .app bundle from scratch
-# on every run (no need for a pre-existing build/K8Secret.app skeleton),
+# on every run (no need for a pre-existing build/*.app skeleton),
 # so any clean clone can produce a release as long as Xcode + the toolchain
 # below are installed.
 #
@@ -25,7 +25,6 @@
 set -euo pipefail
 
 VERSION="${1:?Usage: ./publish.sh <version> [release notes]}"
-NOTES="${2:-K8Secret v${VERSION}}"
 TAG="v${VERSION}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -33,8 +32,17 @@ MACOS_DIR="$(dirname "$SCRIPT_DIR")"
 ROOT_DIR="$(dirname "$MACOS_DIR")"
 RELEASE_DIR="$ROOT_DIR/release"
 BUILD_DIR="$ROOT_DIR/build"
-APP_BUNDLE="$BUILD_DIR/K8Secret.app"
-DMG_PATH="$MACOS_DIR/dmg/K8Secret-${VERSION}.dmg"
+CONSTANTS="$MACOS_DIR/Sources/K8Secret/AppConstants.swift"
+# The visible name lives in AppConstants.swift only.
+APP_NAME="$(sed -n 's/.*static let appName = "\(.*\)".*/\1/p' "$CONSTANTS")"
+NOTES="${2:-$APP_NAME v${VERSION}}"
+APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
+DMG_PATH="$MACOS_DIR/dmg/$APP_NAME-${VERSION}.dmg"
+CASK_TOKEN="$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')"
+# The old project name, on purpose: 0.7.2 refuses any download address that does
+# not start with exactly this path. GitHub forwards it to lanternhex, for as long
+# as no project is ever created under the old name again.
+DOWNLOAD_BASE="https://github.com/jai-bhardwaj/k8secret/releases/download"
 PLIST_TEMPLATE="$SCRIPT_DIR/Info.plist.template"
 ICON_PATH="$SCRIPT_DIR/AppIcon.icns"
 
@@ -46,6 +54,9 @@ fail() { printf "\n✗ %s\n" "$*" >&2; exit 1; }
 # Sanity checks
 # ---------------------------------------------------------------------------
 step "Preflight"
+
+# One plain word: 0.7.2 refuses other characters in the download's file name.
+[[ "$APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]+$ ]] || fail "Unusable app name in AppConstants.swift: '$APP_NAME'"
 
 command -v gh >/dev/null 2>&1   || fail "gh CLI not found. brew install gh"
 command -v jq >/dev/null 2>&1   || fail "jq not found. brew install jq"
@@ -86,7 +97,6 @@ ok "All prerequisites met"
 # ---------------------------------------------------------------------------
 step "Bumping AppConstants.swift to $VERSION"
 
-CONSTANTS="$MACOS_DIR/Sources/K8Secret/AppConstants.swift"
 sed -i '' "s/static let version = \".*\"/static let version = \"${VERSION}\"/" "$CONSTANTS"
 ok "AppConstants.swift updated"
 
@@ -131,8 +141,8 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 
-# Render Info.plist from template (substitutes __VERSION__)
-sed "s/__VERSION__/${VERSION}/g" "$PLIST_TEMPLATE" > "$APP_BUNDLE/Contents/Info.plist"
+# Render Info.plist from template (substitutes __VERSION__ and __NAME__)
+sed -e "s/__VERSION__/${VERSION}/g" -e "s/__NAME__/${APP_NAME}/g" "$PLIST_TEMPLATE" > "$APP_BUNDLE/Contents/Info.plist"
 ok "Info.plist rendered"
 
 # Copy binary in
@@ -190,9 +200,9 @@ mkdir -p "$MACOS_DIR/dmg"
 rm -f "$DMG_PATH"
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
-cp -R "$APP_BUNDLE" "$STAGING/K8Secret.app"
+cp -R "$APP_BUNDLE" "$STAGING/$APP_NAME.app"
 ln -s /Applications "$STAGING/Applications"
-hdiutil create -volname "K8Secret" -fs HFS+ -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH" >/dev/null
+hdiutil create -volname "$APP_NAME" -fs HFS+ -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH" >/dev/null
 ok "Created $DMG_PATH"
 
 # ---------------------------------------------------------------------------
@@ -247,7 +257,7 @@ ok "Pushed commits + tag $TAG"
 step "Creating GitHub release"
 
 gh release create "$TAG" "$DMG_PATH" \
-    --title "K8Secret ${VERSION}" \
+    --title "$APP_NAME ${VERSION}" \
     --notes "${NOTES}
 
 **sha256:** \`${SHA}\`
@@ -257,7 +267,7 @@ gh release create "$TAG" "$DMG_PATH" \
 ### Install
 
 \`\`\`bash
-curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/install.sh | bash
 \`\`\`
 
 Or download the DMG directly above. The app is ad-hoc signed and not notarized — the installer strips the quarantine bit so Gatekeeper won't prompt." \
@@ -272,16 +282,18 @@ step "Updating release manifest"
 
 mkdir -p "$RELEASE_DIR"
 TODAY="$(date +%Y-%m-%d)"
-DMG_URL="https://github.com/jai-bhardwaj/k8secret/releases/download/${TAG}/$(basename "$DMG_PATH")"
+DMG_URL="$DOWNLOAD_BASE/${TAG}/$(basename "$DMG_PATH")"
 # sha256 is what the installer and the in-app updater verify the download against;
 # without it in the manifest both refuse to install.
 jq -n \
+    --arg name "$APP_NAME" \
     --arg version "$VERSION" \
     --arg url "$DMG_URL" \
     --arg notes "$NOTES" \
     --arg date "$TODAY" \
     --arg sha256 "$SHA" \
     '{
+        name: $name,
         version: $version,
         url: $url,
         notes: $notes,
@@ -309,23 +321,28 @@ ok "Manifest live on main"
 TAP_REPO="jai-bhardwaj/homebrew-tap"
 if [[ -n "${K8SECRET_SKIP_TAP:-}" ]]; then
   printf "\n    (K8SECRET_SKIP_TAP set: Homebrew cask left at its current version)\n"
+elif gh repo view "$TAP_REPO" >/dev/null 2>&1 \
+    && ! gh api "repos/$TAP_REPO/contents/Casks/$CASK_TOKEN.rb" >/dev/null 2>&1; then
+  # First release under this name: the cask has to be renamed by hand, once.
+  printf "\n    ⚠ %s has no cask %s yet. Make its files with:\n" "$TAP_REPO" "$CASK_TOKEN"
+  printf "      macos/release/render-cask.sh %s %s <tap checkout>\n" "$VERSION" "$SHA"
 elif gh repo view "$TAP_REPO" >/dev/null 2>&1; then
   step "Bumping Homebrew cask"
   TMP_CASK="$(mktemp)"
   # Rewrite only version + sha256 so hand-edits to the cask body survive.
-  gh api "repos/$TAP_REPO/contents/Casks/k8secret.rb" --jq .content | base64 -d \
+  gh api "repos/$TAP_REPO/contents/Casks/$CASK_TOKEN.rb" --jq .content | base64 -d \
     | sed -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
           -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" > "$TMP_CASK"
-  CASK_SHA="$(gh api "repos/$TAP_REPO/contents/Casks/k8secret.rb" --jq .sha)"
-  gh api -X PUT "repos/$TAP_REPO/contents/Casks/k8secret.rb" \
-    -f message="k8secret ${VERSION}" \
+  CASK_SHA="$(gh api "repos/$TAP_REPO/contents/Casks/$CASK_TOKEN.rb" --jq .sha)"
+  gh api -X PUT "repos/$TAP_REPO/contents/Casks/$CASK_TOKEN.rb" \
+    -f message="$CASK_TOKEN ${VERSION}" \
     -f content="$(base64 < "$TMP_CASK" | tr -d '\n')" \
     -f sha="$CASK_SHA" >/dev/null
   rm -f "$TMP_CASK"
   ok "Cask bumped to ${VERSION}"
 fi
 
-printf "\n✓ K8Secret v${VERSION} live.\n"
-printf "  Release: https://github.com/jai-bhardwaj/k8secret/releases/tag/${TAG}\n"
+printf "\n✓ %s v%s live.\n" "$APP_NAME" "$VERSION"
+printf "  Release: https://github.com/jai-bhardwaj/lanternhex/releases/tag/${TAG}\n"
 printf "  DMG:     %s\n" "$DMG_URL"
-printf "  Try it:  curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash\n"
+printf "  Try it:  curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/install.sh | bash\n"

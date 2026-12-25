@@ -121,7 +121,7 @@ struct UpdateSheetView: View {
                         .font(.system(size: 36))
                         .foregroundStyle(Theme.cpu)
 
-                    Text("K8Secret v\(release.version)")
+                    Text("\(AppConstants.appName) v\(release.version)")
                         .font(.system(size: 17, weight: .bold, design: .monospaced))
 
                     Text("You're on v\(AppConstants.version)")
@@ -169,7 +169,7 @@ struct UpdateSheetView: View {
                     Text("You're up to date!")
                         .font(.system(size: 15, weight: .semibold, design: .monospaced))
 
-                    Text("K8Secret v\(AppConstants.version) is the latest version.")
+                    Text("\(AppConstants.appName) v\(AppConstants.version) is the latest version.")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Theme.text2)
 

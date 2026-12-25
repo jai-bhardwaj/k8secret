@@ -31,6 +31,16 @@ final class UpdateInstallGateTests: XCTestCase {
         XCTAssertEqual(digest, validDigest)
     }
 
+    /// The project was renamed for 0.7.3. Both of its names count, no others.
+    func testAllowsBothNamesOfTheProject() {
+        for project in ["k8secret", "lanternhex"] {
+            let url = "https://github.com/jai-bhardwaj/\(project)/releases/download/v0.7.4/Lanternhex-0.7.4.dmg"
+            guard case .allowed = UpdateChecker.decide(release(url: url)) else {
+                return XCTFail("\(project) is our project")
+            }
+        }
+    }
+
     func testDigestComparisonIsCaseInsensitive() {
         guard case .allowed(_, let digest) = UpdateChecker.decide(release(sha256: validDigest.uppercased())) else {
             return XCTFail("an uppercase digest is still a digest")
@@ -67,6 +77,9 @@ final class UpdateInstallGateTests: XCTestCase {
             "https://github.com/someone-else/k8secret/releases/download/v9/K8Secret.dmg",
             "https://github.com/jai-bhardwaj/other/releases/download/v9/K8Secret.dmg",
             "https://github.com/jai-bhardwaj/k8secret-evil/releases/download/v9/K8Secret.dmg",
+            "https://github.com/someone-else/lanternhex/releases/download/v9/Lanternhex.dmg",
+            "https://github.com/jai-bhardwaj/lanternhex-evil/releases/download/v9/Lanternhex.dmg",
+            "https://github.com/jai-bhardwaj/lanternhex/releases/download/../v9/Lanternhex.dmg",
             "https://objects.githubusercontent.com/foo/K8Secret.dmg",
             "\(ours)/../../../../someone/evil/releases/download/v9/K8Secret.dmg",
             "\(ours)/../K8Secret.dmg",
