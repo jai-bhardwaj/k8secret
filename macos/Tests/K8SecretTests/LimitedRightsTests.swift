@@ -120,6 +120,29 @@ final class LimitedRightsTests: FakeClusterTestCase {
         state.stopMetricsPolling()
     }
 
+    /// After one jump, ⌘K found neither deployments nor pods until Overview was opened.
+    func testAJumpFromThePaletteKeepsWhatThePaletteSearches() async throws {
+        let cluster = try limited(to: "shop", "billing")
+        try useContexts([("limited", cluster.server, "shop")])
+        let state = AppState()
+        await state.connect()
+        XCTAssertEqual(state.overviewDeployments.map(\.name), ["web-shop"])
+
+        await CommandPaletteView.jump(state, ns: "shop", type: .services) {}
+        XCTAssertEqual(state.selectedResourceType, .services)
+        XCTAssertEqual(state.overviewDeployments.map(\.name), ["web-shop"])
+
+        // Another namespace does empty them; opening ⌘K there reads its own.
+        await state.openNamespace(named: "billing")
+        XCTAssertEqual(state.overviewDeployments, [])
+        let stamp = state.lastUpdated
+        await state.loadOverview()
+        XCTAssertEqual(state.overviewDeployments.map(\.name), ["web-billing"])
+        XCTAssertEqual(state.lastUpdated, stamp, "the open list was not read again")
+        state.stopDestinationPolling()
+        state.stopMetricsPolling()
+    }
+
     /// "Reconnecting…" stood on every screen for ever after one refused pod list.
     func testARefusedPodListDoesNotClaimToReconnect() async throws {
         nonisolated(unsafe) var refused = true

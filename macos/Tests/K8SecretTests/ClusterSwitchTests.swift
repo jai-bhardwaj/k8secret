@@ -229,12 +229,14 @@ final class ClusterSwitchTests: FakeClusterTestCase {
             return XCTFail("expected to stay disconnected, got \(state.connectionState)")
         }
         XCTAssertTrue(message.contains("removed"), message)
+        XCTAssertEqual(state.missingContext, "removed", "asked as a question, not shown as a failure")
         XCTAssertEqual(state.availableContexts, ["other"], "the user still gets the choice")
 
         await state.connect()   // Retry
         XCTAssertEqual(other.requests.count, 0)
         await state.switchContext("other")
         XCTAssertEqual(state.connectionState, .connected)
+        XCTAssertNil(state.missingContext)
     }
 
     func testAFileWhoseCurrentClusterIsGoneIsNotReplaced() async throws {

@@ -390,11 +390,7 @@ struct OverviewView: View {
     /// and detail are always unambiguous — same rule as All Namespaces rows.
     private func jump(to item: Attention) {
         Task {
-            if state.allNamespaces { await state.selectNamespaceScope(all: false) }
-            if let ns = state.namespaces.first(where: { $0.name == item.namespace }) {
-                state.selectedNamespace = ns
-                await state.selectNamespace(ns)
-            }
+            await state.enterNamespace(item.namespace)
             await state.selectResourceType(item.type)
             switch item.type {
             case .deployments:

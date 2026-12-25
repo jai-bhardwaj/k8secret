@@ -700,10 +700,15 @@ final class AppState {
 
     private static let lastContextKey = "K8Secret.lastContext"
 
+    /// The remembered cluster, when the login file in use does not have it. No
+    /// cluster was tried, so this is a question and not a failure.
+    private(set) var missingContext: String?
+
     func connect(toContext: String? = nil) async {
         connectAttempt += 1
         let attempt = connectAttempt
         connectionState = .connecting
+        missingContext = nil
         launchPhase = 0
         // Load available contexts
         let contexts = try? await client.availableContexts()
@@ -783,6 +788,7 @@ final class AppState {
             }
         } catch {
             guard attempt == connectAttempt else { return }
+            if case K8sError.contextMissing(let name) = error { missingContext = name }
             connectionState = .disconnected(error.localizedDescription)
         }
     }
@@ -938,6 +944,15 @@ final class AppState {
     /// Refresh the rail's counts alongside the list, whenever the scope moves.
     private func refreshSidebarCounts() {
         Task { await loadSidebarCounts() }
+    }
+
+    /// Go to the namespace of something the user picked. When it is the open one
+    /// already, nothing is thrown away and read again.
+    func enterNamespace(_ name: String) async {
+        if allNamespaces { await selectNamespaceScope(all: false) }
+        guard selectedNamespace?.name != name,
+              let ns = namespaces.first(where: { $0.name == name }) else { return }
+        await selectNamespace(ns)
     }
 
     func selectNamespace(_ ns: K8sNamespace) async {
@@ -1414,7 +1429,8 @@ final class AppState {
         async let pds = Self.capture { [client] in
             try await client.listPods(namespace: only) }
         let (d, p) = await (deps, pds)
-        guard selectedDestination == .overview, attempt == connectAttempt, only == onlyNamespace else { return }
+        // Kept on any screen: ⌘K searches these lists, and asks for them itself.
+        guard attempt == connectAttempt, only == onlyNamespace else { return }
         var details: [String] = []
         switch d {
         case .success(let list): setIfChanged(\.overviewDeployments, list); setIfChanged(\.overviewDeploymentsError, nil)
@@ -1430,7 +1446,7 @@ final class AppState {
         }
         setIfChanged(\.overviewErrorDetail, details.isEmpty ? nil : details.joined(separator: "\n\n"))
         setIfChanged(\.overviewLoaded, true)
-        lastUpdated = Date()
+        if selectedDestination == .overview { lastUpdated = Date() }
     }
 
     /// A few words for why a read failed, fit for a sentence; the API's full

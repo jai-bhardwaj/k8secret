@@ -105,13 +105,9 @@ struct CommandPaletteView: View {
     }
 
     @MainActor
-    private static func jump(_ s: AppState, ns: String, type: ResourceType,
+    static func jump(_ s: AppState, ns: String, type: ResourceType,
                              then: @MainActor () async -> Void) async {
-        if s.allNamespaces { await s.selectNamespaceScope(all: false) }
-        if let target = s.namespaces.first(where: { $0.name == ns }) {
-            s.selectedNamespace = target
-            await s.selectNamespace(target)
-        }
+        await s.enterNamespace(ns)
         await s.selectResourceType(type)
         await then()
     }
