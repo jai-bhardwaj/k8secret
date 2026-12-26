@@ -2269,8 +2269,8 @@ actor K8sClient {
                 process.standardOutput = pipe
                 process.standardError = errPipe
 
-                // Inherit PATH
-                var env = ProcessInfo.processInfo.environment
+                // With the usual folders too: a helper may start another program.
+                var env = CommandFolders.environment()
                 if let extra = exec.env {
                     for (k, v) in extra { env[k] = v }
                 }
@@ -2306,20 +2306,9 @@ actor K8sClient {
         }
     }
 
-    /// Where a login helper lies: the usual folders, which an app opened from
-    /// the Dock doesn't have in its PATH, then the folders of PATH itself.
-    /// Relative PATH entries are skipped: they would mean "wherever we are".
+    /// Where a login helper lies. See `CommandFolders`.
     static func resolveCommand(_ cmd: String, path: String?) -> String? {
-        if cmd.hasPrefix("/") { return cmd }
-        guard !cmd.isEmpty else { return nil }
-        let home = NSHomeDirectory()
-        let usual = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "\(home)/.local/bin", "\(home)/bin"]
-        let own = (path ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
-        return (usual + own).map { "\($0)/\(cmd)" }.first {
-            var isFolder: ObjCBool = false
-            return FileManager.default.fileExists(atPath: $0, isDirectory: &isFolder) && !isFolder.boolValue
-                && FileManager.default.isExecutableFile(atPath: $0)
-        }
+        CommandFolders.find(cmd, path: path)
     }
 
     // MARK: - TLS Session
