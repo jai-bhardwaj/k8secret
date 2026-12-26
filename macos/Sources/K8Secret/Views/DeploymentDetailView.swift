@@ -51,7 +51,7 @@ struct DeploymentDetailView: View {
                 rolloutBanner
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
-            } else if dep.status == .updating || dep.status == .failed {
+            } else if [.updating, .failed, .crashLooping].contains(state.status(of: dep)) {
                 passiveRolloutBanner(dep)
                     .padding(.horizontal, 24)
                     .padding(.top, 12)
@@ -113,7 +113,7 @@ struct DeploymentDetailView: View {
     /// dismiss, because the app isn't holding a poll open for it.
     private func passiveRolloutBanner(_ dep: K8sDeployment) -> some View {
         RolloutBanner(name: dep.name, ready: dep.readyReplicas, total: dep.replicas,
-                      failure: dep.failureReason)
+                      failure: dep.failureReason, crashing: state.crashingPods(of: dep))
     }
 
     /// A rollout this window started: the same banner, with a way to stop
@@ -124,7 +124,8 @@ struct DeploymentDetailView: View {
             RolloutBanner(name: dep.name,
                           ready: dep.readyReplicas,
                           total: dep.replicas,
-                          failure: dep.failureReason) {
+                          failure: dep.failureReason,
+                          crashing: state.crashingPods(of: dep)) {
                 state.stopRolloutPolling()
             }
         }
@@ -496,11 +497,12 @@ struct DeploymentDetailView: View {
 
 
     private func statusInfo(_ dep: K8sDeployment) -> (String, Color) {
-        switch dep.status {
+        switch state.status(of: dep) {
         case .running: return ("Running", Theme.ok)
         case .updating: return ("Updating", Theme.warn)
         case .failed: return ("Rollout failed", Theme.bad)
         case .scaled: return ("Scaled to 0", Theme.cpu)
+        case .crashLooping: return ("Crash-looping", Theme.bad)
         case .degraded: return ("Degraded", Theme.bad)
         }
     }

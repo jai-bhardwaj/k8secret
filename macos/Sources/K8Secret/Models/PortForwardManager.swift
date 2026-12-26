@@ -76,6 +76,9 @@ final class PortForwardManager {
     static let shared = PortForwardManager()
 
     private(set) var forwards: [PortForward] = []
+    /// Replaced in tests, which must not open browser tabs or need a real kubectl.
+    @ObservationIgnored var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    @ObservationIgnored var kubectl: () -> String = PortForwardManager.resolveKubectl
     private var processes: [UUID: Process] = [:]
 
     /// The local port each target was last forwarded on, keyed like `pathKey`.
@@ -247,7 +250,7 @@ final class PortForwardManager {
     /// Open URL in default browser
     func openInBrowser(_ url: String) {
         if let url = URL(string: url) {
-            NSWorkspace.shared.open(url)
+            openURL(url)
         }
     }
 
@@ -255,10 +258,12 @@ final class PortForwardManager {
 
     private func startProcess(for id: UUID, context: String, namespace: String,
                               target: String, localPort: Int, remotePort: Int) {
-        let kubectlPath = Self.resolveKubectl()
+        let kubectlPath = kubectl()
         let process = Process()
         let outPipe = Pipe()
         let errPipe = Pipe()
+        let written = PipeText(outPipe)
+        let complaints = PipeText(errPipe)
 
         process.executableURL = URL(fileURLWithPath: kubectlPath)
         process.arguments = [
@@ -270,15 +275,14 @@ final class PortForwardManager {
         ]
         process.standardOutput = outPipe
         process.standardError = errPipe
-        process.environment = ProcessInfo.processInfo.environment
+        // kubectl looks for the login helper in its PATH. The Dock's is too short.
+        process.environment = CommandFolders.environment()
 
         // Monitor stdout for "Forwarding from" ready signal
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let output = String(data: data, encoding: .utf8) else { return }
-
+        written.start { [weak self, weak process] output in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                // Not once kubectl has ended: the forward would look alive again.
+                guard let self, let process, self.processes[id] === process else { return }
                 if output.contains("Forwarding from") {
                     if let portRange = output.range(of: #"127\.0\.0\.1:(\d+)"#, options: .regularExpression) {
                         let portStr = output[portRange].split(separator: ":").last ?? ""
@@ -308,15 +312,13 @@ final class PortForwardManager {
         }
 
         // Monitor stderr for errors
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let output = String(data: data, encoding: .utf8) else { return }
-
+        complaints.start { [weak self, weak process] output in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, let process, self.processes[id] === process else { return }
                 if output.contains("error") || output.contains("unable") {
                     if let idx = self.forwards.firstIndex(where: { $0.id == id }) {
-                        self.forwards[idx].error = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // All of it so far: a login cut in two would not be recognised.
+                        self.forwards[idx].error = Self.explain(complaints.text)
                         // Only a forward that never came up has failed. Once it
                         // has been up, an error is a dropped connection: kubectl
                         // either carries on or exits, and the termination handler
@@ -331,15 +333,13 @@ final class PortForwardManager {
         }
 
         // Handle process termination — auto-retry if it was active
-        process.terminationHandler = { [weak self] _ in
-            // Detach the readability handlers and close the descriptors. Without
-            // this each restart leaks two file descriptors plus the closures that
-            // retain them, so a long-lived flapping forward eventually exhausts the
-            // process's fd limit.
-            outPipe.fileHandleForReading.readabilityHandler = nil
-            errPipe.fileHandleForReading.readabilityHandler = nil
-            try? outPipe.fileHandleForReading.close()
-            try? errPipe.fileHandleForReading.close()
+        process.terminationHandler = { [weak self] ended in
+            // Takes in what kubectl wrote just before it ended, which is usually
+            // the reason, and closes both descriptors: left open, each restart
+            // leaks two, and a flapping forward uses up the process's limit.
+            written.finish()
+            complaints.finish()
+            let exitCode = ended.terminationStatus
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -369,12 +369,16 @@ final class PortForwardManager {
                         self.startProcess(for: id, context: fwd.context, namespace: fwd.namespace,
                                          target: fwd.target, localPort: retryPort, remotePort: fwd.remotePort)
                     }
-                } else if fwd.status == .starting {
+                } else if fwd.status == .starting || fwd.status == .failed {
+                    // Failed already means the first piece of the text is shown.
+                    // This is all of it.
                     self.forwards[idx].status = .failed
-                    self.forwards[idx].error = "Process terminated unexpectedly"
+                    self.forwards[idx].error = Self.explain(complaints.text)
+                        ?? "kubectl ended without giving a reason (exit code \(exitCode))."
                 } else if fwd.retryCount >= PortForward.maxRetries {
                     self.forwards[idx].status = .failed
-                    self.forwards[idx].error = "Gave up after \(PortForward.maxRetries) retries"
+                    self.forwards[idx].error = "Gave up after \(PortForward.maxRetries) retries."
+                        + (Self.explain(complaints.text).map { " " + $0 } ?? "")
                 }
             }
         }
@@ -387,9 +391,12 @@ final class PortForwardManager {
             try process.run()
             processes[id] = process
         } catch {
+            written.finish()
+            complaints.finish()
             if let idx = forwards.firstIndex(where: { $0.id == id }) {
                 forwards[idx].status = .failed
-                forwards[idx].error = error.localizedDescription
+                forwards[idx].error = kubectlPath.hasPrefix("/") ? error.localizedDescription
+                    : "kubectl was not found. Port-forwarding needs it."
             }
         }
     }
@@ -449,13 +456,12 @@ final class PortForwardManager {
         return Int(UInt16(bigEndian: boundAddr.sin_port))
     }
 
+    /// kubectl's own words, without any login from the kubeconfig in them.
+    private static func explain(_ text: String) -> String? {
+        KubectlMessage.readable(text, hiding: KubectlMessage.knownSecrets())
+    }
+
     nonisolated static func resolveKubectl() -> String {
-        let paths = [
-            "/usr/local/bin/kubectl",
-            "/opt/homebrew/bin/kubectl",
-            "/usr/bin/kubectl",
-        ]
-        return paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
-            ?? "kubectl"
+        CommandFolders.find("kubectl", path: ProcessInfo.processInfo.environment["PATH"]) ?? "kubectl"
     }
 }

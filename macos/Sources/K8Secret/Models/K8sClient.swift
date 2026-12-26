@@ -173,7 +173,8 @@ struct DeploymentCondition: Hashable {
     let lastTransition: Date?
 }
 
-enum DeploymentStatus { case running, updating, failed, scaled, degraded }
+/// `crashLooping` comes from its pods, which a deployment does not know. See `AppState.status(of:)`.
+enum DeploymentStatus { case running, updating, failed, scaled, degraded, crashLooping }
 
 struct K8sPod: Identifiable, Hashable {
     let id: String
@@ -509,16 +510,22 @@ struct PodMetrics: Hashable {
     var namespace = ""
 
     var totalCPU: String {
-        let total = containers.reduce(0) { $0 + parseCPU($1.cpu) }
-        if total >= 1000 { return String(format: "%.1f", Double(total) / 1000) + " cores" }
-        return "\(total)m"
+        Self.cpuText(cpuMillis)
+    }
+
+    /// One way to write a usage, so the same one reads the same on every screen.
+    static func cpuText(_ millis: Int) -> String {
+        millis >= 1000 ? String(format: "%.1f", Double(millis) / 1000) + " cores" : "\(millis)m"
+    }
+
+    static func memoryText(_ ki: Int) -> String {
+        if ki >= 1024 * 1024 { return String(format: "%.1fGi", Double(ki) / 1024 / 1024) }
+        if ki >= 1024 { return String(format: "%.0fMi", Double(ki) / 1024) }
+        return "\(ki)Ki"
     }
 
     var totalMemory: String {
-        let totalKi = containers.reduce(0) { $0 + parseMem($1.memory) }
-        if totalKi >= 1024 * 1024 { return String(format: "%.1fGi", Double(totalKi) / 1024 / 1024) }
-        if totalKi >= 1024 { return String(format: "%.0fMi", Double(totalKi) / 1024) }
-        return "\(totalKi)Ki"
+        Self.memoryText(memoryKi)
     }
 
     var cpuMillis: Int {
@@ -763,8 +770,19 @@ actor K8sClient {
             throw PlaintextRule.refusal(host: url.host ?? cluster.server)
         }
 
+        let proxy = try cluster.proxyURL.map { try ClusterProxy($0, cluster: cluster.name) }
+        if let proxy {
+            guard let url = URL(string: cluster.server), ClusterProxy.canCarry(url) else {
+                throw ClusterProxy.refusal(cluster: cluster.name, server: cluster.server)
+            }
+            let number = connectionNumber
+            let checked = await Result { try await proxy.check(server: url, caData: cluster.certificateAuthorityData) }
+            guard number == connectionNumber else { throw K8sError.clusterSwitched(writing: false) }
+            try checked.get()
+        }
+
         self.serverURL = cluster.server
-        self.session = try buildSession(config: cfg)
+        self.session = try buildSession(config: cfg, proxy: proxy)
 
         // With tracing on, take one measured swing at the endpoint first. The
         // async `data(for:)` used everywhere else never delivers task-level
@@ -1815,6 +1833,11 @@ actor K8sClient {
         }
         try requireCurrent(connection)
 
+        let proxy = (session.delegate as? K8sTLSDelegate)?.proxy
+        // A proxy that starts to ask for a password mid-way is not reported by
+        // macOS; the request just waits. Streams keep the session's long limit.
+        if proxy != nil { req.timeoutInterval = 90 }
+
         do {
             // Pass the delegate explicitly: the async `data(for:)` form does not
             // route task-level callbacks — metrics among them — to the session
@@ -1827,6 +1850,7 @@ actor K8sClient {
             let (data, response) = try await session.data(
                 for: req,
                 delegate: session.delegate as? URLSessionTaskDelegate)
+            try Self.requireProxied(session)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 // A 401 right after we failed to build a client identity is not a
                 // credentials problem the user can fix by re-reading their token —
@@ -1875,7 +1899,8 @@ actor K8sClient {
                     throw K8sError.networkError("\(AppConstants.appName) closed the connection: \(refusal).")
                 }
                 guard ns.code == NSURLErrorSecureConnectionFailed else {
-                    throw K8sError.networkError(error.localizedDescription)
+                    throw K8sError.networkError((proxy.map { "Through the proxy \($0.label): " } ?? "")
+                                                + error.localizedDescription)
                 }
 
                 // A TLS failure we didn't cause. How far the handshake got says
@@ -1925,6 +1950,15 @@ actor K8sClient {
             }
             throw K8sError.networkError(error.localizedDescription)
         }
+    }
+
+    /// Stop using a session that went past its proxy. `ClusterProxy.canCarry`
+    /// refuses the addresses known to do that; this is for one it does not know.
+    private static func requireProxied(_ session: URLSession) throws {
+        guard let delegate = session.delegate as? K8sTLSDelegate, delegate.wentPastProxy, let proxy = delegate.proxy
+        else { return }
+        throw K8sError.networkError("macOS did not use the proxy \(proxy.label) (proxy-url in your kubeconfig) for this "
+                                    + "cluster, so \(AppConstants.appName) stopped using the connection.")
     }
 
     // MARK: - Paged list
@@ -2099,6 +2133,7 @@ actor K8sClient {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
         try requireCurrent(connection)
+        try Self.requireProxied(session)
 
         let (bytes, response) = try await session.bytes(
             for: req, delegate: session.delegate as? URLSessionTaskDelegate)
@@ -2181,6 +2216,7 @@ actor K8sClient {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
         try requireCurrent(connection)
+        try Self.requireProxied(session)
 
         let (bytes, response) = try await session.bytes(
             for: req, delegate: session.delegate as? URLSessionTaskDelegate)
@@ -2269,8 +2305,8 @@ actor K8sClient {
                 process.standardOutput = pipe
                 process.standardError = errPipe
 
-                // Inherit PATH
-                var env = ProcessInfo.processInfo.environment
+                // With the usual folders too: a helper may start another program.
+                var env = CommandFolders.environment()
                 if let extra = exec.env {
                     for (k, v) in extra { env[k] = v }
                 }
@@ -2306,20 +2342,9 @@ actor K8sClient {
         }
     }
 
-    /// Where a login helper lies: the usual folders, which an app opened from
-    /// the Dock doesn't have in its PATH, then the folders of PATH itself.
-    /// Relative PATH entries are skipped: they would mean "wherever we are".
+    /// Where a login helper lies. See `CommandFolders`.
     static func resolveCommand(_ cmd: String, path: String?) -> String? {
-        if cmd.hasPrefix("/") { return cmd }
-        guard !cmd.isEmpty else { return nil }
-        let home = NSHomeDirectory()
-        let usual = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "\(home)/.local/bin", "\(home)/bin"]
-        let own = (path ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
-        return (usual + own).map { "\($0)/\(cmd)" }.first {
-            var isFolder: ObjCBool = false
-            return FileManager.default.fileExists(atPath: $0, isDirectory: &isFolder) && !isFolder.boolValue
-                && FileManager.default.isExecutableFile(atPath: $0)
-        }
+        CommandFolders.find(cmd, path: path)
     }
 
     // MARK: - TLS Session
@@ -2365,7 +2390,7 @@ actor K8sClient {
     /// One request run through `dataTask`, purely so its metrics are collected.
     /// Failures are expected and reported, never thrown: this exists to describe
     /// the handshake, not to gate the connection on it.
-    private func traceHandshake() async {
+    func traceHandshake() async {
         guard let session, let url = URL(string: serverURL) else { return }
         k8sTrace("probe: measuring a handshake with \(url.host ?? serverURL)")
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -2389,7 +2414,7 @@ actor K8sClient {
         }
     }
 
-    private func buildSession(config: KubeConfig) throws -> URLSession {
+    private func buildSession(config: KubeConfig, proxy: ClusterProxy?) throws -> URLSession {
         let cluster = config.activeCluster()!
         let user = config.activeUser()!
 
@@ -2397,10 +2422,17 @@ actor K8sClient {
             caData: cluster.certificateAuthorityData,
             clientCertData: user.clientCertificateData,
             clientKeyData: user.clientKeyData,
-            insecure: cluster.insecureSkipTLSVerify
+            insecure: cluster.insecureSkipTLSVerify,
+            tlsServerName: cluster.tlsServerName,
+            proxy: proxy
         )
 
         let sessionConfig = PrivateNetworking.configuration()
+        if let proxy {
+            sessionConfig.proxyConfigurations = [
+                proxy.configuration(caData: cluster.certificateAuthorityData) { [weak delegate] in delegate?.refuse($0) }
+            ]
+        }
         // timeoutIntervalForRequest is the gap allowed *between* packets, not the
         // total call duration — at 300s a pod that simply didn't log for five
         // minutes had its follow stream dropped with no reconnect.
@@ -2526,7 +2558,7 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
         return _handshakeRefusal
     }
 
-    private func refuse(_ reason: String) {
+    func refuse(_ reason: String) {
         identityLock.lock()
         _handshakeRefusal = reason
         identityLock.unlock()
@@ -2550,8 +2582,22 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
     let clientCertData: Data?
     let clientKeyData: Data?
     let insecure: Bool
+    /// `tls-server-name`: the name the server's certificate must be valid for.
+    let tlsServerName: String?
+    let proxy: ClusterProxy?
 
-    init(caData: Data?, clientCertData: Data?, clientKeyData: Data?, insecure: Bool) {
+    private var _wentPastProxy = false
+    /// A request of this session reached a server without the proxy it has.
+    var wentPastProxy: Bool {
+        identityLock.lock()
+        defer { identityLock.unlock() }
+        return _wentPastProxy
+    }
+
+    init(caData: Data?, clientCertData: Data?, clientKeyData: Data?, insecure: Bool,
+         tlsServerName: String? = nil, proxy: ClusterProxy? = nil) {
+        self.tlsServerName = tlsServerName
+        self.proxy = proxy
         self.caData = caData
         self.clientCertData = clientCertData
         self.clientKeyData = clientKeyData
@@ -2566,6 +2612,9 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
     /// whether the connection was even reused entirely to guesswork.
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     didFinishCollecting metrics: URLSessionTaskMetrics) {
+        if proxy != nil, metrics.transactionMetrics.contains(where: { !$0.isProxyConnection && $0.remoteAddress != nil }) {
+            identityLock.lock(); _wentPastProxy = true; identityLock.unlock()
+        }
         guard k8sTraceEnabled else { return }
         for transaction in metrics.transactionMetrics {
             let version = transaction.negotiatedTLSProtocolVersion.map {
@@ -2603,7 +2652,7 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        let allowed = request.url.map(PlaintextRule.allows) ?? false
+        let allowed = request.url.map { PlaintextRule.allows($0) && (proxy == nil || ClusterProxy.canCarry($0)) } ?? false
         completionHandler(allowed ? request : nil)
     }
 
@@ -2685,15 +2734,22 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
         }
 
         guard let caData else {
-            // No custom CA — let the system evaluate against its trust store,
-            // including hostname verification and revocation policy.
-            completionHandler(.performDefaultHandling, nil)
+            guard let tlsServerName else {
+                // No custom CA — let the system evaluate against its trust store,
+                // including hostname verification and revocation policy.
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            // The same check by the same authorities, for the other name.
+            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, tlsServerName as CFString))
+            finish(trust, host: challenge.protectionSpace.host, against: "the certificate authorities this Mac trusts",
+                   completionHandler)
             return
         }
 
         // A CA bundle may legitimately carry several certificates; all of them are
         // anchors the user asked us to trust.
-        let caCerts = createCertificates(from: caData)
+        let caCerts = Self.certificates(from: caData)
         k8sTrace("  serverTrust: anchors parsed from kubeconfig CA = \(caCerts.count)")
         for cert in caCerts {
             k8sTrace("    anchor: \((SecCertificateCopySubjectSummary(cert) as String?) ?? "<none>")")
@@ -2715,12 +2771,21 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
         }
 
         // Evaluate the server chain against the kubeconfig CA *only*, and keep
-        // hostname verification on by binding an SSL policy for the requested host.
-        let policy = SecPolicyCreateSSL(true, challenge.protectionSpace.host as CFString)
+        // hostname verification on by binding an SSL policy for the requested host,
+        // or for the name the kubeconfig gives in its place.
+        let policy = SecPolicyCreateSSL(true, (tlsServerName ?? challenge.protectionSpace.host) as CFString)
         SecTrustSetPolicies(trust, policy)
         SecTrustSetAnchorCertificates(trust, caCerts as CFArray)
         SecTrustSetAnchorCertificatesOnly(trust, true)
+        finish(trust, host: challenge.protectionSpace.host, against: "this cluster's certificate-authority-data",
+               completionHandler)
+    }
 
+    /// Evaluate, and accept only what passes.
+    private func finish(
+        _ trust: SecTrust, host: String, against authority: String,
+        _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
         var trustError: CFError?
         if SecTrustEvaluateWithError(trust, &trustError) {
             k8sTrace("  serverTrust: PASS -> useCredential")
@@ -2738,8 +2803,13 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
             // Name the host: with hostname verification on, the commonest cause is
             // a server certificate that doesn't cover the address in the
             // kubeconfig — which the user can check.
-            refuse("the server's certificate for \(challenge.protectionSpace.host) did not "
-                   + "verify against this cluster's certificate-authority-data — \(detail)")
+            var reason = "the server's certificate for \(host) did not verify against \(authority) — \(detail)"
+            if let tlsServerName, tlsServerName != host {
+                reason += ". Your kubeconfig sets tls-server-name, so the certificate must be valid for "
+                    + "\"\(tlsServerName)\". macOS cannot send that name to the server, so a server with several "
+                    + "certificates may have shown another one"
+            }
+            refuse(reason)
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
@@ -2751,8 +2821,8 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
     /// leaf + issuing CA. Concatenating the base64 of every block into one blob (as
     /// this used to) produces bytes that are not a valid certificate at all, so
     /// parsing failed and the client silently presented nothing.
-    private func createCertificates(from data: Data) -> [SecCertificate] {
-        let blocks = pemBlocks(data)
+    static func certificates(from data: Data) -> [SecCertificate] {
+        let blocks = pemBlocksStatic(data)
         if !blocks.isEmpty {
             let certs = blocks.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
             if !certs.isEmpty { return certs }
@@ -2764,7 +2834,7 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
 
     /// The leaf certificate of a bundle.
     private func createCertificate(from data: Data) -> SecCertificate? {
-        createCertificates(from: data).first
+        Self.certificates(from: data).first
     }
 
     private func handleClientCert(

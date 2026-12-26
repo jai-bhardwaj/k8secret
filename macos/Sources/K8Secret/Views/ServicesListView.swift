@@ -69,8 +69,7 @@ struct ServicesListView: View {
         .vnextKeyboardSelection(items: state.filteredServices, selection: $state.selectedService)
         .overlay {
             if let reason = state.listFailure(for: .services) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Services",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .services, reason: reason)
             } else if state.services.isEmpty {
                 // An empty namespace is a dead end unless it says where to go
                 // next. A fresh install lands on `default`, which on most

@@ -69,8 +69,7 @@ struct SecretsListView: View {
         .vnextKeyboardSelection(items: state.filteredSecrets, selection: $state.selectedSecret)
         .overlay {
             if let reason = state.listFailure(for: .secrets) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Secrets",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .secrets, reason: reason)
             } else if state.secrets.isEmpty {
                 EmptyPane(icon: "lock.slash", title: "No Secrets",
                            message: state.allNamespaces

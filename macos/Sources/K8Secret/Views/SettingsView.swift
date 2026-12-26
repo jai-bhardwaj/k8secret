@@ -109,6 +109,20 @@ struct SettingsView: View {
                 .buttonStyle(Theme.SoftPill())
             }
 
+            Divider().overlay(Theme.line)
+
+            HStack {
+                Text(AppConstants.kitLine)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("See what you get") {
+                    if let url = URL(string: AppConstants.kitURL) { NSWorkspace.shared.open(url) }
+                }
+                .buttonStyle(Theme.SoftPill())
+            }
+
             HStack {
                 Spacer()
                 Button("Done") { state.settingsOpen = false }

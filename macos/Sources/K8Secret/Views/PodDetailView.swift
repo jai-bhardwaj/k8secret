@@ -484,19 +484,7 @@ struct PodDetailView: View {
                     .foregroundStyle(Theme.text3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(filteredLogLines.enumerated()), id: \.offset) { _, line in
-                            Text(LogLine.attributed(line))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .lineSpacing(3)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
+                LogLinesView(lines: filteredLogLines)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -523,6 +511,33 @@ struct PodDetailView: View {
         case "pending": return Theme.warn
         case "failed": return Theme.bad
         default: return .secondary
+        }
+    }
+}
+
+/// Log lines, opened at the newest, which is why people open logs. Stays there
+/// as lines arrive, unless the reader has scrolled up.
+struct LogLinesView: View {
+    let lines: [String]
+
+    var body: some View {
+        GeometryReader { pane in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(LogLine.attributed(line))
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                // A few lines still start at the top of the pane, not at its foot.
+                .frame(minHeight: pane.size.height, alignment: .top)
+            }
+            .defaultScrollAnchor(.bottom)
         }
     }
 }

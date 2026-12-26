@@ -245,8 +245,9 @@ struct ServiceDetailView: View {
                         Text(reason)
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(Theme.text2)
-                            .lineLimit(2)
+                            .lineLimit(4)
                             .textSelection(.enabled)
+                            .tip(reason)
                     }
                 }
             } else {

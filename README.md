@@ -147,9 +147,14 @@ The kit will be on sale here soon.
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
 - A working `~/.kube/config` with at least one context
 - No cluster-wide rights: a login that may work in only one namespace connects there, to the namespace of its context. A list it may not read says so
-- `kubectl` if you want port-forwarding or a shell in a pod (Lanternhex looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
+- `kubectl` if you want port-forwarding or a shell in a pod (Lanternhex looks in `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `~/.local/bin` and `~/bin`, then in the `PATH` it was started with)
 
-Lanternhex reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open Lanternhex from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/Lanternhex.app/Contents/MacOS/k8secret`. A login helper named without a path is looked for in `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `~/.local/bin` and `~/bin`, then in the `PATH` the app was started with. If yours lies elsewhere, such as inside a `google-cloud-sdk` folder, start the app from Terminal or write the full path in your kubeconfig. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
+Lanternhex reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open Lanternhex from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/Lanternhex.app/Contents/MacOS/k8secret`. A login helper named without a path is looked for in `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `~/.local/bin` and `~/bin`, then in the `PATH` the app was started with. `kubectl`, when the app starts it for a port-forward or a shell, gets the same folders, after those of its own `PATH`. If yours lies elsewhere, such as inside a `google-cloud-sdk` folder, start the app from Terminal or write the full path in your kubeconfig. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
+
+Two settings for clusters that are not reached directly are used as well:
+
+- **`proxy-url`**, with an `http://` or `https://` proxy. Everything the app asks that cluster goes through it. If the proxy fails, the app shows the error and does not connect directly. The cluster's certificate is checked in full through the proxy, and your token and client certificate go to the cluster only. Not supported: `socks5` proxies, and clusters on this Mac or with a plain `http://` address, because macOS would go past the proxy for those. The app then refuses and says why.
+- **`tls-server-name`**: the certificate must be valid for that name instead of the address. One limit: macOS still names the address, not this name, when the connection starts. A server that picks its certificate by that name may show another one, and is then refused, although `kubectl` connects.
 
 Client-certificate clusters need a keychain, because macOS will only present a certificate from a keychain-resident key. Lanternhex never touches your login keychain: it creates a throwaway keychain in the temp directory, with a random name and password, that is never added to your keychain search list and is deleted when the app quits. **You are never asked for a keychain password.**
 
@@ -170,7 +175,7 @@ To make a complete app from it:
 APP="$HOME/Applications/Lanternhex.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/K8Secret" "$APP/Contents/MacOS/k8secret"
-sed -e 's/__VERSION__/0.7.3/g' -e 's/__NAME__/Lanternhex/g' release/Info.plist.template > "$APP/Contents/Info.plist"
+sed -e 's/__VERSION__/0.7.4/g' -e 's/__NAME__/Lanternhex/g' release/Info.plist.template > "$APP/Contents/Info.plist"
 cp release/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 ```
@@ -228,7 +233,7 @@ The repo also contains an older Go/Wails prototype at the root and in `desktop/`
 
 Lanternhex runs entirely on your machine. The only outbound network calls are:
 
-1. **Your Kubernetes API servers** (whatever's in your kubeconfig)
+1. **Your Kubernetes API servers** (whatever's in your kubeconfig), through the proxy it names, if any
 2. **`raw.githubusercontent.com`** — to check for app updates (one small JSON fetch on launch)
 3. **`github.com`** — to download new versions when one is available
 
@@ -255,6 +260,7 @@ A `.env` file you export is plain text on disk, readable by your user account on
 
 - Text you select by hand and copy with ⌘C is an ordinary macOS copy: it is not cleared, and it can reach your other Apple devices through Universal Clipboard. Use the copy button for secret values.
 - The app is ad-hoc signed and **not notarized**, and the release manifest is not signed: the checksum protects against a damaged or swapped download, not against someone who can change this repo.
+- Buttons that your login may not use, such as "Run now", are not greyed out. The cluster refuses, nothing changes, and you see an error.
 - Secret values are held in memory as ordinary Swift strings, so they can reach swap.
 
 ---

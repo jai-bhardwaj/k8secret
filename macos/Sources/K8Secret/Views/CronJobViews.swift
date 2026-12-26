@@ -27,8 +27,7 @@ struct CronJobsListView: View {
             if state.isInitialLoad {
                 ProgressView()
             } else if let reason = state.listFailure(for: .cronjobs) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read CronJobs",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .cronjobs, reason: reason)
             } else if state.cronJobs.isEmpty {
                 EmptyPane(icon: "clock", title: "No CronJobs",
                           message: state.allNamespaces ? "No cronjobs in any namespace." : "No cronjobs in this namespace.")

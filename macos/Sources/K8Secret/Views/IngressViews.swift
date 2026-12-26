@@ -27,8 +27,7 @@ struct IngressesListView: View {
             if state.isInitialLoad {
                 ProgressView()
             } else if let reason = state.listFailure(for: .ingresses) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Ingresses",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .ingresses, reason: reason)
             } else if state.ingresses.isEmpty {
                 EmptyPane(icon: "globe", title: "No Ingresses",
                           message: state.allNamespaces ? "No ingresses in any namespace." : "No ingresses in this namespace.")

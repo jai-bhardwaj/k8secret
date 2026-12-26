@@ -27,6 +27,11 @@ enum PodShell {
         // shell profile could export a different KUBECONFIG in which the same
         // context name points at another cluster.
         lines.append("export KUBECONFIG=\(quote(kubeconfig))")
+        // Terminal has the PATH of the user's shell profile, which can lack a
+        // folder the app itself found the login helper in. Added at the end, so
+        // the profile's choice between two programs stands.
+        lines.append("PATH=\"${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}\":\(quote(CommandFolders.usual.joined(separator: ":")))")
+        lines.append("export PATH")
         lines += [
             "clear",
             "printf '%s\\n\\n' \(quote("Shell in " + title))",
