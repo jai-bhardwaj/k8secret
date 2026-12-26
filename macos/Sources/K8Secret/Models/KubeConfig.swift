@@ -12,6 +12,10 @@ struct KubeConfig {
         var server: String
         var certificateAuthorityData: Data?
         var insecureSkipTLSVerify: Bool
+        /// The name to check the server's certificate against, in place of its address.
+        var tlsServerName: String?
+        /// As written. It can hold a password: only `ClusterProxy` may read it.
+        var proxyURL: String?
     }
 
     struct ContextEntry {
@@ -177,6 +181,17 @@ struct KubeConfig {
         return data
     }
 
+    /// A setting that is there but empty counts as not set, as in kubectl. One
+    /// that is not a single value is kept as text no check accepts, because
+    /// skipping it would connect without it.
+    private static func setting(_ value: YAMLValue?) -> String? {
+        switch value {
+        case nil, .null: return nil
+        case .map, .sequence: return "(not a single value)"
+        case let value?: return value.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        }
+    }
+
     private static func parse(_ yaml: YAMLValue, relativeTo configPath: String) throws -> KubeConfig {
         guard let root = yaml.mapValue else {
             throw K8sError.configParse("\((configPath as NSString).lastPathComponent) isn't a valid kubeconfig (expected a YAML mapping at the top level)")
@@ -200,7 +215,9 @@ struct KubeConfig {
                     configPath: configPath,
                     context: "Cluster \"\(name)\""
                 ),
-                insecureSkipTLSVerify: cluster["insecure-skip-tls-verify"]?.boolValue ?? false
+                insecureSkipTLSVerify: cluster["insecure-skip-tls-verify"]?.boolValue ?? false,
+                tlsServerName: setting(cluster["tls-server-name"]),
+                proxyURL: setting(cluster["proxy-url"])
             ))
         }
 
