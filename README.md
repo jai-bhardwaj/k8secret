@@ -125,6 +125,23 @@ If that tradeoff isn't acceptable for your environment, build from source.
 
 ---
 
+## Lanternhex setup and safety kit: US$29, once
+
+**One year of email help included**
+
+Lanternhex is free and open source. Every feature it has today stays free.
+
+The kit is for one person, with email help for one year:
+
+- **At once:** a guide and three access roles.
+- **By email:** answers within three working days.
+
+AI tools helped build the app and kit and draft answers. No answer goes out that I have not approved. Apple has not checked the app. Full refund within 30 days. Never send secrets or cluster files.
+
+The kit will be on sale here soon.
+
+---
+
 ## Requirements
 
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
