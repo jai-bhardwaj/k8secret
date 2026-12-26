@@ -205,6 +205,23 @@ final class ProxyAndServerNameTests: XCTestCase {
             XCTAssertTrue(message.contains("the certificate of the proxy https://localhost:\(proxy.port)"), message)
             XCTAssertEqual(proxy.lines, [], "nothing may be said to it")
             XCTAssertEqual(cluster.connections, before)
+
+            // The first check above is not the only one: every connection of the
+            // session does it again, for a proxy that is exchanged later.
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.proxyConfigurations = [
+                try ClusterProxy("https://alice:pw-in-url@localhost:\(proxy.port)", cluster: "c")
+                    .configuration(caData: nil, refuse: { _ in })
+            ]
+            configuration.timeoutIntervalForRequest = 5
+            let session = URLSession(configuration: configuration)
+            defer { session.invalidateAndCancel() }
+            do {
+                _ = try await session.data(from: URL(string: "https://\(Self.direct):\(cluster.port)/")!)
+                XCTFail("an answer came through a proxy that did not prove itself")
+            } catch {}
+            XCTAssertEqual(proxy.lines, [], "nothing may be said to it")
+            XCTAssertEqual(cluster.connections, before)
         }
     }
 
