@@ -35,7 +35,7 @@ final class SecretRevealTests: XCTestCase {
 
     func testMaskKeepsAFixedLength() {
         XCTAssertEqual(KVRow.mask("short"), String(repeating: "•", count: 12))
-        XCTAssertEqual(KVRow.mask("sk_live_abcdefgh1234"), "sk_l••••••1234")
+        XCTAssertEqual(KVRow.mask("sk_live_abcdefgh1234"), String(repeating: "•", count: 12))
     }
 }
 

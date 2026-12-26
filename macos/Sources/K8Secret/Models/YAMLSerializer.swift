@@ -61,7 +61,7 @@ enum YAMLSerializer {
                 if let firstKey = keys.first, let firstVal = dict[firstKey] {
                     let isSimple = !(firstVal is [String: Any]) && !(firstVal is [Any])
                     if isSimple {
-                        lines.append("\(pad)- \(firstKey): \(serialize(firstVal))")
+                        lines.append("\(pad)- \(firstKey): \(serialize(firstVal, indent: indent + 2))")
                     } else {
                         lines.append("\(pad)- \(firstKey):")
                         lines.append(serialize(firstVal, indent: indent + 2))
@@ -75,12 +75,12 @@ enum YAMLSerializer {
                             lines.append("\(pad)  \(key):")
                             lines.append(serializeSequence(subArr, indent: indent + 2))
                         } else {
-                            lines.append("\(pad)  \(key): \(serialize(val))")
+                            lines.append("\(pad)  \(key): \(serialize(val, indent: indent + 2))")
                         }
                     }
                 }
             } else {
-                lines.append("\(pad)- \(serialize(item))")
+                lines.append("\(pad)- \(serialize(item, indent: indent + 1))")
             }
         }
         return lines.joined(separator: "\n")
@@ -89,7 +89,7 @@ enum YAMLSerializer {
     private static func serializeString(_ str: String, indent: Int) -> String {
         if str.isEmpty { return "''" }
 
-        if str.contains("\n") {
+        if fitsBlock(str) {
             // Block scalar. The body sits one level deeper than the key, and the
             // chomping indicator has to match whether the value ends in a newline —
             // plain `|` implies a trailing newline, so a value without one must use
@@ -114,17 +114,39 @@ enum YAMLSerializer {
             str.contains("&") || str.contains("*") || str.contains("!") || str.contains("|") ||
             str.contains(">") || str.contains("'") || str.contains("\"") ||
             str.contains("\t") ||
-            str.hasPrefix(" ") || str.hasSuffix(" ") ||
+            str.unicodeScalars.contains(where: CharacterSet.newlines.contains) ||
+            str.trimmingCharacters(in: .whitespaces) != str ||
             str.hasPrefix("-") || str.hasPrefix("?") || str.hasPrefix("%") || str.hasPrefix("@") ||
             looksLikeNonString(str)
 
         if needsQuoting {
-            let escaped = str
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
+            var escaped = ""
+            for scalar in str.unicodeScalars {
+                switch scalar {
+                case "\\": escaped += "\\\\"
+                case "\"": escaped += "\\\""
+                case "\n": escaped += "\\n"
+                case "\r": escaped += "\\r"
+                case _ where CharacterSet.newlines.contains(scalar):
+                    escaped += String(format: "\\u%04X", scalar.value)
+                default: escaped.unicodeScalars.append(scalar)
+                }
+            }
             return "\"\(escaped)\""
         }
         return str
+    }
+
+    /// Whether a `|` block gives this text back exactly. It can't when the
+    /// first line starts with a space, a line is only spaces, the text ends in
+    /// blank lines, or it holds line breaks other than "\n"; those are quoted.
+    private static func fitsBlock(_ str: String) -> Bool {
+        guard str.unicodeScalars.contains("\n"),
+              !str.unicodeScalars.contains(where: { $0 != "\n" && CharacterSet.newlines.contains($0) }),
+              !str.hasSuffix("\n\n") else { return false }
+        let lines = str.components(separatedBy: "\n").filter { !$0.isEmpty }
+        guard let first = lines.first, !first.hasPrefix(" ") else { return false }
+        return lines.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     /// True when the plain text would be re-read as a bool, null or number.

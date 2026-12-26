@@ -311,12 +311,12 @@ extension LiveClusterTests {
         let listed = try await client.listConfigMaps(namespace: namespace)
         XCTAssertTrue(listed.contains { $0.name == name })
 
-        try await client.patchConfigMapKey(namespace: namespace, name: name, key: "LOG_LEVEL", value: "debug")
-        let data = try await client.getConfigMapData(namespace: namespace, name: name)
+        try await client.patchConfigMapKey(namespace: namespace, name: name, key: "LOG_LEVEL", value: "debug", resourceVersion: nil)
+        let data = try await client.getConfigMapData(namespace: namespace, name: name).items
         XCTAssertEqual(data.first { $0.key == "LOG_LEVEL" }?.value, "debug")
 
-        try await client.deleteConfigMapKey(namespace: namespace, name: name, key: "REGION")
-        let after = try await client.getConfigMapData(namespace: namespace, name: name)
+        try await client.deleteConfigMapKey(namespace: namespace, name: name, key: "REGION", resourceVersion: nil)
+        let after = try await client.getConfigMapData(namespace: namespace, name: name).items
         XCTAssertFalse(after.contains { $0.key == "REGION" })
     }
 }

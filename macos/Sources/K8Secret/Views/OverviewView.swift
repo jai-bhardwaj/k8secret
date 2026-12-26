@@ -80,7 +80,7 @@ struct OverviewView: View {
 
     private var topCPU: [(pod: K8sPod, cpu: Int)] {
         pods.compactMap { pod in
-            state.metrics(for: pod.name).map { (pod, $0.cpuMillis) }
+            state.metrics(for: pod).map { (pod, $0.cpuMillis) }
         }
         .sorted { $0.1 > $1.1 }
         .prefix(5)
@@ -103,7 +103,7 @@ struct OverviewView: View {
     /// Why health is unknown, in one sentence; nil when it is known.
     private var unknownReason: String? {
         guard !state.overviewHealthKnown else { return nil }
-        guard state.overviewLoaded else { return "Reading deployments and pods across every namespace…" }
+        guard state.overviewLoaded else { return "Reading deployments and pods \(state.namespaceListRefused ? "in \(state.namespaceScopeName)" : "across every namespace")…" }
         switch (state.overviewDeploymentsError, state.overviewPodsError) {
         case let (d?, p?) where d == p:
             return "Couldn't read deployments or pods — \(d)."
@@ -210,7 +210,7 @@ struct OverviewView: View {
                     statLink(help: "Choose a namespace") {
                         state.namespaceMenuOpen = true
                     } card: {
-                        StatCard(label: "Namespaces", value: "\(state.namespaces.count)")
+                        StatCard(label: "Namespaces", value: state.namespaceListRefused ? "—" : "\(state.namespaces.count)")
                     }
                     StatCard(label: "Kubernetes", value: state.k8sVersion.isEmpty ? "—" : state.k8sVersion, mono: true)
                     StatCard(label: "Port forwards",
@@ -390,11 +390,7 @@ struct OverviewView: View {
     /// and detail are always unambiguous — same rule as All Namespaces rows.
     private func jump(to item: Attention) {
         Task {
-            if state.allNamespaces { await state.selectNamespaceScope(all: false) }
-            if let ns = state.namespaces.first(where: { $0.name == item.namespace }) {
-                state.selectedNamespace = ns
-                await state.selectNamespace(ns)
-            }
+            await state.enterNamespace(item.namespace)
             await state.selectResourceType(item.type)
             switch item.type {
             case .deployments:

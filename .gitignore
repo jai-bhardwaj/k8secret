@@ -4,7 +4,7 @@
 # Build artifacts
 build/
 macos/.build/
-macos/dmg/K8Secret-*.dmg
+macos/dmg/*.dmg
 k8secret-desktop
 
 # Node

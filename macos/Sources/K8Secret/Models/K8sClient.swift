@@ -29,6 +29,12 @@ enum K8sError: LocalizedError {
     case noContext
     case noCluster
     case noUser
+    /// A context asked for by name that the kubeconfig no longer has.
+    case contextMissing(String)
+    /// The window moved to another cluster while this request was under way.
+    case clusterSwitched(writing: Bool)
+    /// "Run now" got no answer, so the job may or may not have been made.
+    case jobStartUnanswered
     case configParse(String)
     case authFailed(String)
     case requestFailed(Int, String)
@@ -41,12 +47,26 @@ enum K8sError: LocalizedError {
         case .noContext: return "No current-context set in kubeconfig"
         case .noCluster: return "Cluster not found for current context"
         case .noUser: return "User not found for current context"
+        case .contextMissing(let name):
+            return "The cluster \"\(name)\" is no longer in your kubeconfig, so \(AppConstants.appName) did not connect. Choose another cluster."
+        case .clusterSwitched(let writing):
+            return writing ? "You switched cluster; check whether the change was made." : "You switched cluster."
+        case .jobStartUnanswered: return "No answer; check the jobs list before trying again."
         case .configParse(let msg): return "Config parse error: \(msg)"
         case .authFailed(let msg): return "Auth failed: \(msg)"
-        case .requestFailed(let code, let msg): return "HTTP \(code): \(msg)"
+        case .requestFailed(let code, let msg): return "HTTP \(code): \(Self.readable(msg))"
         case .networkError(let msg): return msg
         case .parseError(let msg): return "Parse error: \(msg)"
         }
+    }
+}
+
+extension K8sError {
+    /// Kubernetes answers with a Status object. Its message is the part a person
+    /// can use; the rest pushed it off the end of the toast.
+    static func readable(_ body: String) -> String {
+        let status = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        return status?["message"] as? String ?? body
     }
 }
 
@@ -74,6 +94,24 @@ struct K8sKeyValue: Identifiable, Hashable {
     let id: String
     let key: String
     let value: String
+    /// The stored bytes are not text. `value` is then only a description of
+    /// them, for the screen: it must never be written, copied or exported.
+    var isBinary = false
+
+    /// One entry of a secret's `data`. Text only when the text gives back
+    /// exactly the stored bytes.
+    static func decodingSecret(key: String, base64: String) -> K8sKeyValue {
+        let bytes = Data(base64Encoded: base64)
+        if let bytes, let text = String(data: bytes, encoding: .utf8), Data(text.utf8) == bytes {
+            return K8sKeyValue(id: key, key: key, value: text)
+        }
+        return K8sKeyValue(id: key, key: key, value: "<binary — \(bytes?.count ?? 0) bytes>", isBinary: true)
+    }
+
+    /// The description above, as versions up to 0.7.2 wrote it into exports.
+    static func isBinaryPlaceholder(_ value: String) -> Bool {
+        value.range(of: #"^<binary — \d+ bytes>$"#, options: .regularExpression) != nil
+    }
 }
 
 struct K8sDeployment: Identifiable, Hashable {
@@ -244,6 +282,8 @@ struct K8sCronJob: Identifiable, Hashable {
     let lastScheduleTime: Date?
     let lastSuccessfulTime: Date?
     let createdAt: Date
+    /// spec.timeZone; nil when the cron job names none.
+    var timeZone: String? = nil
 
     var age: String { formatAge(createdAt) }
     var lastRun: String { lastScheduleTime.map { formatAge($0) + " ago" } ?? "never" }
@@ -353,40 +393,82 @@ struct K8sJob: Identifiable, Hashable {
 }
 
 extension K8sCronJob {
-    /// Next scheduled run for standard 5-field cron specs (numbers, lists,
-    /// */n steps, *); nil when suspended or the spec is beyond this parser.
-    var nextRun: Date? {
-        guard !suspended else { return nil }
-        let fields = schedule.split(separator: " ").map(String.init)
-        guard fields.count == 5 else { return nil }
-        func matches(_ field: String, _ value: Int) -> Bool {
-            if field == "*" { return true }
-            for part in field.split(separator: ",").map(String.init) {
-                if part.hasPrefix("*/"), let step = Int(part.dropFirst(2)), step > 0 {
-                    if value % step == 0 { return true }
-                } else if let n = Int(part), n == value {
-                    return true
-                } else if part.contains("-") {
-                    let ends = part.split(separator: "-").compactMap { Int($0) }
-                    if ends.count == 2, value >= ends[0], value <= ends[1] { return true }
-                }
-            }
-            return false
-        }
-        var date = Calendar.current.date(bySetting: .second, value: 0, of: Date()) ?? Date()
-        let cal = Calendar.current
-        for _ in 0..<(60 * 24 * 366) {
-            date = cal.date(byAdding: .minute, value: 1, to: date) ?? date
+    /// The zone the schedule is written in: the cron job's own, else UTC, which
+    /// is what the controller runs in on nearly every cluster. Never the Mac's.
+    /// nil when the cluster names a zone this Mac doesn't know.
+    var scheduleZone: TimeZone? {
+        guard let timeZone, !timeZone.isEmpty else { return TimeZone(identifier: "UTC") }
+        return TimeZone(identifier: timeZone)
+    }
+
+    /// Next scheduled run, by the rules Kubernetes' own parser uses; nil when
+    /// suspended or when the schedule can't be read here.
+    var nextRun: Date? { nextRun(after: Date()) }
+
+    func nextRun(after now: Date) -> Date? {
+        guard !suspended, let zone = scheduleZone else { return nil }
+        let short = ["@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *",
+                     "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *",
+                     "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"]
+        let fields = (short[schedule] ?? schedule).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard fields.count == 5,
+              let minutes = Self.values(fields[0], 0...59), let hours = Self.values(fields[1], 0...23),
+              let days = Self.values(fields[2], 1...31),
+              let months = Self.values(fields[3], 1...12, names: ["jan", "feb", "mar", "apr", "may", "jun",
+                                                                 "jul", "aug", "sep", "oct", "nov", "dec"]),
+              let weekdays = Self.values(fields[4], 0...6, names: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"])
+        else { return nil }
+        // A day of the month and a weekday together mean either of them.
+        let bothDays = !["*", "?"].contains(fields[2]) && !["*", "?"].contains(fields[4])
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        guard var date = cal.dateInterval(of: .minute, for: now)?.end,
+              let limit = cal.date(byAdding: .year, value: 5, to: now) else { return nil }
+        while date < limit {
             let c = cal.dateComponents([.minute, .hour, .day, .month, .weekday], from: date)
-            if matches(fields[0], c.minute ?? 0),
-               matches(fields[1], c.hour ?? 0),
-               matches(fields[2], c.day ?? 1),
-               matches(fields[3], c.month ?? 1),
-               matches(fields[4], (c.weekday ?? 1) - 1) {
+            let day = days.contains(c.day ?? 0), weekday = weekdays.contains((c.weekday ?? 1) - 1)
+            let step: Calendar.Component
+            if !months.contains(c.month ?? 0) || !(bothDays ? day || weekday : day && weekday) {
+                step = .day
+            } else if !hours.contains(c.hour ?? 0) {
+                step = .hour
+            } else if !minutes.contains(c.minute ?? 0) {
+                step = .minute
+            } else {
                 return date
             }
+            guard let next = cal.dateInterval(of: step, for: date)?.end, next > date else { return nil }
+            date = next
         }
         return nil
+    }
+
+    /// The values one field allows: `*`, numbers, names, ranges, steps, lists.
+    private static func values(_ field: String, _ range: ClosedRange<Int>, names: [String] = []) -> Set<Int>? {
+        func number(_ text: String) -> Int? {
+            let n = Int(text) ?? names.firstIndex(of: text.lowercased()).map { $0 + range.lowerBound }
+            return n.flatMap { range.contains($0) ? $0 : nil }
+        }
+        var found = Set<Int>()
+        for part in field.split(separator: ",", omittingEmptySubsequences: false) {
+            let halves = part.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard halves.count <= 2, let step = halves.count == 2 ? Int(halves[1]) : 1, step > 0 else { return nil }
+            var low = range.lowerBound, high = range.upperBound
+            if halves[0] != "*", halves[0] != "?" {
+                let ends = halves[0].split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+                guard ends.count <= 2, let first = number(ends[0]) else { return nil }
+                low = first
+                if ends.count == 2 {
+                    guard let last = number(ends[1]), last >= first else { return nil }
+                    high = last
+                } else if halves.count == 1 {
+                    high = first          // "5" is one value, "5/15" runs to the end
+                }
+            }
+            found.formUnion(stride(from: low, through: high, by: step))
+        }
+        return found
     }
 
     /// "in 3h 40m" — the prototype's phrasing.
@@ -424,6 +506,7 @@ extension K8sPod {
 struct PodMetrics: Hashable {
     let name: String
     let containers: [ContainerMetrics]
+    var namespace = ""
 
     var totalCPU: String {
         let total = containers.reduce(0) { $0 + parseCPU($1.cpu) }
@@ -584,6 +667,42 @@ actor K8sClient {
     private var session: URLSession?
     private var serverURL: String = ""
 
+    /// Counts connections. A request belongs to the connection it started on
+    /// and must never carry on over a later one, which may be another cluster.
+    private var connectionNumber = 0
+
+    /// Everything a request needs, taken together once, so a switch part-way
+    /// cannot mix one cluster's address with another's login.
+    private struct Connection {
+        let number: Int
+        let session: URLSession
+        let serverURL: String
+        let config: KubeConfig?
+    }
+
+    private func currentConnection() throws -> Connection {
+        guard let session else { throw K8sError.noConfig }
+        return Connection(number: connectionNumber, session: session, serverURL: serverURL, config: config)
+    }
+
+    private func requireCurrent(_ connection: Connection, writing: Bool = false) throws {
+        guard connection.number == connectionNumber else { throw K8sError.clusterSwitched(writing: writing) }
+    }
+
+    /// Break off everything on a session we are leaving, then release it.
+    ///
+    /// Not invalidated at once: a request that has passed its last check may be
+    /// just about to create its task, and doing that on an invalidated session
+    /// raises an Objective-C exception, which ends the app.
+    private static func retire(_ session: URLSession) {
+        session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { session.invalidateAndCancel() }
+    }
+
+    /// True when the cluster answered the connection test with 403: the login
+    /// works, but it may not read the list of namespaces.
+    private(set) var namespaceListRefused = false
+
     /// Cached exec-plugin credential, reused until shortly before it expires.
     private var cachedExecToken: (token: String, expiry: Date)?
     private var execRefreshTask: Task<(token: String, expiry: Date?), Error>?
@@ -609,21 +728,28 @@ actor K8sClient {
     }
 
     func connect(context: String? = nil) async throws -> String {
+        // Leave the old cluster before anything below can fail: a connect that
+        // stops early must not leave this client working in the previous one.
+        connectionNumber += 1
+        if let session { Self.retire(session) }
+        session = nil
+        self.config = nil
+        cachedExecToken = nil
+        execRefreshTask = nil
+        namespaceListRefused = false
+
         var cfg = try KubeConfig.load()
 
-        // Only honour a requested context that still exists. The app remembers the
-        // last context it connected to, and that name can disappear — a context
-        // renamed, a cluster torn down, a kubeconfig swapped. Forcing it anyway
-        // dead-ends on "Cluster not found for current context", which reads like
-        // the cluster is broken rather than the remembered name being stale.
-        if let context, !context.isEmpty, cfg.contexts.contains(where: { $0.name == context }) {
-            cfg.currentContext = context
+        // A named context can disappear — renamed, torn down, a kubeconfig
+        // swapped. Say so and stop: connecting to a different one instead logs
+        // in to a cluster nobody asked for.
+        if let context, !context.isEmpty { cfg.currentContext = context }
+        if !cfg.currentContext.isEmpty, !cfg.contexts.contains(where: { $0.name == cfg.currentContext }) {
+            throw K8sError.contextMissing(cfg.currentContext)
         }
 
-        // Fall back to any context that resolves, so a stale `current-context` in
-        // the file itself doesn't strand the user either.
-        if !cfg.contexts.contains(where: { $0.name == cfg.currentContext }),
-           let first = cfg.contexts.first {
+        // No name anywhere: open the first context rather than nothing.
+        if cfg.currentContext.isEmpty, let first = cfg.contexts.first {
             cfg.currentContext = first.name
         }
 
@@ -634,19 +760,8 @@ actor K8sClient {
         guard cfg.activeUser() != nil else { throw K8sError.noUser }
 
         if let url = URL(string: cluster.server), !PlaintextRule.allows(url) {
-            // Drop the last cluster's session too: `config` already names this one.
-            session?.invalidateAndCancel()
-            session = nil
             throw PlaintextRule.refusal(host: url.host ?? cluster.server)
         }
-
-        // Credentials are per-user; never carry one context's token into another.
-        cachedExecToken = nil
-        execRefreshTask = nil
-
-        // Tear down the previous session — otherwise every context switch leaks a
-        // session, its delegate, and its pooled connections.
-        session?.invalidateAndCancel()
 
         self.serverURL = cluster.server
         self.session = try buildSession(config: cfg)
@@ -662,7 +777,20 @@ actor K8sClient {
         if k8sTraceEnabled { Task { await traceHandshake() } }
 
         // Test connectivity
-        let _ = try await request(path: "/api/v1/namespaces?limit=1")
+        let connection = try currentConnection()
+        do {
+            let _ = try await request(path: "/api/v1/namespaces?limit=1", on: connection)
+        } catch K8sError.requestFailed(403, let answer) {
+            // Without a login it accepts, a cluster also says 403, but to
+            // "anonymous". That is a failed login, not a limited one.
+            guard !answer.contains("system:anonymous") else {
+                throw K8sError.authFailed("The cluster did not accept your login and treated you as anonymous. "
+                    + "Check the user for this context in your kubeconfig, or sign in again.")
+            }
+            // Refused, but by a cluster that answered and knows the login. Many
+            // accounts may work in one namespace and not list them all.
+            namespaceListRefused = true
+        }
 
         return cfg.currentContext
     }
@@ -727,9 +855,7 @@ actor K8sClient {
         let items = dataMap.map { (key, val) in
             // Binary secrets (TLS keys, keystores) aren't valid UTF-8. Surface that
             // rather than showing the raw base64 as if it were the value.
-            let decoded = Data(base64Encoded: val).flatMap { String(data: $0, encoding: .utf8) }
-                ?? "<binary — \(Data(base64Encoded: val)?.count ?? 0) bytes>"
-            return K8sKeyValue(id: key, key: key, value: decoded)
+            K8sKeyValue.decodingSecret(key: key, base64: val)
         }.sorted { $0.key < $1.key }
 
         return (items, resourceVersion)
@@ -1038,8 +1164,10 @@ actor K8sClient {
 
     // MARK: - Pod Metrics
 
-    func getPodMetrics(namespace: String) async throws -> [PodMetrics] {
-        let items = try await listItems(basePath: "/apis/metrics.k8s.io/v1beta1/namespaces/\(Self.encodePath(namespace))/pods")
+    /// nil reads every namespace, in one request.
+    func getPodMetrics(namespace: String?) async throws -> [PodMetrics] {
+        let items = try await listItems(
+            basePath: Self.collectionPath("/apis/metrics.k8s.io/v1beta1", "pods", namespace: namespace))
 
         return items.compactMap { item in
             guard let meta = item["metadata"] as? [String: Any],
@@ -1055,7 +1183,7 @@ actor K8sClient {
                     memory: usage["memory"] ?? "0"
                 )
             }
-            return PodMetrics(name: name, containers: cms)
+            return PodMetrics(name: name, containers: cms, namespace: meta["namespace"] as? String ?? "")
         }
     }
 
@@ -1063,12 +1191,13 @@ actor K8sClient {
 
     func getClusterMetrics() async throws -> (cpuPercent: Int, memPercent: Int, cpuUsed: Int, cpuTotal: Int, memUsedKi: Int, memTotalKi: Int) {
         // Get node metrics
-        let metricsData = try await request(path: "/apis/metrics.k8s.io/v1beta1/nodes")
+        let connection = try currentConnection()
+        let metricsData = try await request(path: "/apis/metrics.k8s.io/v1beta1/nodes", on: connection)
         let metricsJson = try parseJSON(metricsData)
         let metricsItems = metricsJson["items"] as? [[String: Any]] ?? []
 
         // Get node capacity
-        let nodesData = try await request(path: "/api/v1/nodes")
+        let nodesData = try await request(path: "/api/v1/nodes", on: connection)
         let nodesJson = try parseJSON(nodesData)
         let nodeItems = nodesJson["items"] as? [[String: Any]] ?? []
 
@@ -1232,8 +1361,12 @@ actor K8sClient {
     /// does: read the cronjob's jobTemplate and POST it as a Job with a
     /// `generateName` derived from the parent, so runs are attributable.
     func triggerCronJob(namespace: String, name: String) async throws -> String {
+        // Read and create on one connection: a template read in one cluster
+        // must not be started in another.
+        let connection = try currentConnection()
         let data = try await request(
-            path: "/apis/batch/v1/namespaces/\(Self.encodePath(namespace))/cronjobs/\(Self.encodePath(name))")
+            path: "/apis/batch/v1/namespaces/\(Self.encodePath(namespace))/cronjobs/\(Self.encodePath(name))",
+            on: connection)
         let json = try parseJSON(data)
         guard let spec = json["spec"] as? [String: Any],
               var template = spec["jobTemplate"] as? [String: Any] else {
@@ -1250,14 +1383,22 @@ actor K8sClient {
         template["kind"] = "Job"
 
         let body = try JSONSerialization.data(withJSONObject: template)
-        let created = try await request(
-            path: "/apis/batch/v1/namespaces/\(Self.encodePath(namespace))/jobs",
-            method: "POST",
-            body: body,
-            contentType: "application/json"
-        )
-        let createdJSON = try parseJSON(created)
-        let createdMeta = createdJSON["metadata"] as? [String: Any]
+        // Sent once, never repeated: every try makes another job, and a lost
+        // answer does not mean the job was not made.
+        let created: Data
+        do {
+            created = try await request(
+                path: "/apis/batch/v1/namespaces/\(Self.encodePath(namespace))/jobs",
+                method: "POST",
+                body: body,
+                contentType: "application/json",
+                on: connection,
+                retries: 0
+            )
+        } catch K8sError.networkError, K8sError.requestFailed(504, _) {
+            throw K8sError.jobStartUnanswered
+        }
+        let createdMeta = (try? parseJSON(created))?["metadata"] as? [String: Any]
         return createdMeta?["name"] as? String ?? "\(name)-manual"
     }
 
@@ -1281,7 +1422,8 @@ actor K8sClient {
             // date, and "never ran" must stay distinguishable from "just ran".
             lastScheduleTime: (status["lastScheduleTime"] as? String).map { parseDateStatic($0) },
             lastSuccessfulTime: (status["lastSuccessfulTime"] as? String).map { parseDateStatic($0) },
-            createdAt: parseDateStatic(meta["creationTimestamp"] as? String)
+            createdAt: parseDateStatic(meta["creationTimestamp"] as? String),
+            timeZone: spec["timeZone"] as? String
         )
     }
 
@@ -1346,16 +1488,27 @@ actor K8sClient {
         }
     }
 
-    func getConfigMapData(namespace: String, name: String) async throws -> [K8sKeyValue] {
+    /// Values plus the `resourceVersion` they were read at, as for secrets.
+    func getConfigMapData(
+        namespace: String, name: String
+    ) async throws -> (items: [K8sKeyValue], resourceVersion: String?) {
         let data = try await request(path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))")
         let json = try parseJSON(data)
         let dataMap = json["data"] as? [String: String] ?? [:]
-        return dataMap.map { K8sKeyValue(id: $0.key, key: $0.key, value: $0.value) }
+        let items = dataMap.map { K8sKeyValue(id: $0.key, key: $0.key, value: $0.value) }
             .sorted { $0.key < $1.key }
+        return (items, (json["metadata"] as? [String: Any])?["resourceVersion"] as? String)
     }
 
-    func patchConfigMapKey(namespace: String, name: String, key: String, value: String) async throws {
-        let body: [String: Any] = ["data": [key: value]]
+    /// Set one key, or remove it when `value` is nil. Refused with 409 if the
+    /// configmap changed since `resourceVersion`.
+    func patchConfigMapKey(
+        namespace: String, name: String, key: String, value: String?, resourceVersion: String?
+    ) async throws {
+        var body: [String: Any] = ["data": [key: value ?? NSNull()] as [String: Any]]
+        if let resourceVersion {
+            body["metadata"] = ["resourceVersion": resourceVersion]
+        }
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         let _ = try await request(
             path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))",
@@ -1363,13 +1516,9 @@ actor K8sClient {
         )
     }
 
-    func deleteConfigMapKey(namespace: String, name: String, key: String) async throws {
-        let patch: [[String: String]] = [["op": "remove", "path": "/data/\(key)"]]
-        let bodyData = try JSONSerialization.data(withJSONObject: patch)
-        let _ = try await request(
-            path: "/api/v1/namespaces/\(Self.encodePath(namespace))/configmaps/\(Self.encodePath(name))",
-            method: "PATCH", body: bodyData, contentType: "application/json-patch+json"
-        )
+    func deleteConfigMapKey(namespace: String, name: String, key: String, resourceVersion: String?) async throws {
+        try await patchConfigMapKey(namespace: namespace, name: name, key: key, value: nil,
+                                    resourceVersion: resourceVersion)
     }
 
     // MARK: - Nodes
@@ -1561,15 +1710,25 @@ actor K8sClient {
         path: String,
         method: String = "GET",
         body: Data? = nil,
-        contentType: String? = nil
+        contentType: String? = nil,
+        on pinned: Connection? = nil,
+        retries: Int = K8sClient.maxRetries
     ) async throws -> Data {
         var attempt = 0
+        let connection = try pinned ?? currentConnection()
 
         while true {
             do {
-                return try await performRequest(path: path, method: method, body: body, contentType: contentType)
+                try requireCurrent(connection)
+                let data = try await performRequest(path: path, method: method, body: body,
+                                                    contentType: contentType, on: connection)
+                try requireCurrent(connection, writing: method != "GET")
+                return data
             } catch let error as K8sError {
-                guard attempt < Self.maxRetries,
+                // A switch breaks the request off, which looks like a network
+                // error. It is not one, and trying again would go elsewhere.
+                try requireCurrent(connection, writing: method != "GET")
+                guard attempt < retries,
                       let delay = Self.retryDelay(for: error, attempt: attempt) else {
                     throw error
                 }
@@ -1599,7 +1758,8 @@ actor K8sClient {
             }
         case .networkError:
             retryable = true
-        case .noConfig, .noContext, .noCluster, .noUser, .configParse, .authFailed, .parseError:
+        case .noConfig, .noContext, .noCluster, .noUser, .contextMissing, .clusterSwitched,
+             .jobStartUnanswered, .configParse, .authFailed, .parseError:
             retryable = false
         }
 
@@ -1625,9 +1785,11 @@ actor K8sClient {
         path: String,
         method: String,
         body: Data?,
-        contentType: String?
+        contentType: String?,
+        on connection: Connection
     ) async throws -> Data {
-        guard let session else { throw K8sError.noConfig }
+        let session = connection.session
+        let serverURL = connection.serverURL
 
         var url = serverURL
         if !path.hasPrefix("/") { url += "/" }
@@ -1646,11 +1808,12 @@ actor K8sClient {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         // Auth header
-        if let token = try await resolveToken() {
+        if let token = try await resolveToken(for: connection) {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        } else if let basic = basicAuthHeader() {
+        } else if let basic = basicAuthHeader(for: connection) {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
+        try requireCurrent(connection)
 
         do {
             // Pass the delegate explicitly: the async `data(for:)` form does not
@@ -1672,7 +1835,7 @@ actor K8sClient {
                    let tlsDelegate = session.delegate as? K8sTLSDelegate,
                    tlsDelegate.clientCertificateUnavailable {
                     throw K8sError.authFailed(
-                        "This cluster authenticates with a client certificate, and K8Secret "
+                        "This cluster authenticates with a client certificate, and \(AppConstants.appName) "
                         + "could not build a usable identity from the certificate and key in "
                         + "your kubeconfig. Check that client-certificate-data and "
                         + "client-key-data decode to a matching pair, or use a token instead: "
@@ -1709,7 +1872,7 @@ actor K8sClient {
                 // error, so this cannot be keyed on the TLS code. It is keyed on
                 // having actually recorded a refusal, which nothing else sets.
                 if let refusal = tlsDelegate.handshakeRefusal {
-                    throw K8sError.networkError("K8Secret closed the connection: \(refusal).")
+                    throw K8sError.networkError("\(AppConstants.appName) closed the connection: \(refusal).")
                 }
                 guard ns.code == NSURLErrorSecureConnectionFailed else {
                     throw K8sError.networkError(error.localizedDescription)
@@ -1793,6 +1956,7 @@ actor K8sClient {
         var items: [[String: Any]] = []
         var continueToken: String?
         var pagesFetched = 0
+        let connection = try currentConnection()
 
         repeat {
             var components = ["limit=\(Self.pageSize)"]
@@ -1802,7 +1966,7 @@ actor K8sClient {
             }
 
             let separator = basePath.contains("?") ? "&" : "?"
-            let data = try await request(path: basePath + separator + components.joined(separator: "&"))
+            let data = try await request(path: basePath + separator + components.joined(separator: "&"), on: connection)
             let json = try parseJSON(data)
 
             items.append(contentsOf: json["items"] as? [[String: Any]] ?? [])
@@ -1844,12 +2008,13 @@ actor K8sClient {
         var continueToken: String?
         var resourceVersion: String?
         var pagesFetched = 0
+        let connection = try currentConnection()
 
         repeat {
             var components = ["limit=\(Self.pageSize)"]
             if let token = continueToken { components.append("continue=\(Self.encodeQuery(token))") }
 
-            let data = try await request(path: basePath + "?" + components.joined(separator: "&"))
+            let data = try await request(path: basePath + "?" + components.joined(separator: "&"), on: connection)
             let json = try parseJSON(data)
 
             pods.append(contentsOf: (json["items"] as? [[String: Any]] ?? []).compactMap { parsePod($0) })
@@ -1914,9 +2079,10 @@ actor K8sClient {
 
     /// Shared line-oriented streaming used by both log follow and watch.
     private func streamLines(path: String, onLine: @Sendable @escaping (String) -> Void) async throws {
-        guard let session else { throw K8sError.noConfig }
+        let connection = try currentConnection()
+        let session = connection.session
 
-        var url = serverURL
+        var url = connection.serverURL
         if !path.hasPrefix("/") { url += "/" }
         url += path
 
@@ -1927,11 +2093,12 @@ actor K8sClient {
         var req = URLRequest(url: requestURL)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token = try await resolveToken() {
+        if let token = try await resolveToken(for: connection) {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        } else if let basic = basicAuthHeader() {
+        } else if let basic = basicAuthHeader(for: connection) {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
+        try requireCurrent(connection)
 
         let (bytes, response) = try await session.bytes(
             for: req, delegate: session.delegate as? URLSessionTaskDelegate)
@@ -1990,14 +2157,15 @@ actor K8sClient {
         tailLines: Int = 100,
         onLine: @Sendable @escaping (String) -> Void
     ) async throws {
-        guard let session else { throw K8sError.noConfig }
+        let connection = try currentConnection()
+        let session = connection.session
 
         var path = "/api/v1/namespaces/\(Self.encodePath(namespace))/pods/\(Self.encodePath(name))/log?follow=true&tailLines=\(tailLines)"
         if let c = container {
             path += "&container=\(Self.encodeQuery(c))"
         }
 
-        var url = serverURL
+        var url = connection.serverURL
         if !path.hasPrefix("/") { url += "/" }
         url += path
 
@@ -2007,11 +2175,12 @@ actor K8sClient {
 
         var req = URLRequest(url: requestURL)
         req.httpMethod = "GET"
-        if let token = try await resolveToken() {
+        if let token = try await resolveToken(for: connection) {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        } else if let basic = basicAuthHeader() {
+        } else if let basic = basicAuthHeader(for: connection) {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
+        try requireCurrent(connection)
 
         let (bytes, response) = try await session.bytes(
             for: req, delegate: session.delegate as? URLSessionTaskDelegate)
@@ -2034,15 +2203,16 @@ actor K8sClient {
     }
 
     /// HTTP basic auth, for the older `username`/`password` kubeconfig form.
-    private func basicAuthHeader() -> String? {
-        guard let user = config?.activeUser(),
+    private func basicAuthHeader(for connection: Connection) -> String? {
+        guard let user = connection.config?.activeUser(),
               let username = user.username, let password = user.password else { return nil }
         let encoded = Data("\(username):\(password)".utf8).base64EncodedString()
         return "Basic \(encoded)"
     }
 
-    private func resolveToken() async throws -> String? {
-        guard let user = config?.activeUser() else { return nil }
+    private func resolveToken(for connection: Connection) async throws -> String? {
+        try requireCurrent(connection)
+        guard let user = connection.config?.activeUser() else { return nil }
 
         if let token = user.token { return token }
 
@@ -2060,9 +2230,11 @@ actor K8sClient {
             }
             let task = Task { try await Self.runExecPlugin(exec) }
             execRefreshTask = task
-            defer { execRefreshTask = nil }
+            // After a switch, the slot and the cache belong to the new cluster.
+            defer { if connection.number == connectionNumber { execRefreshTask = nil } }
 
             let result = try await task.value
+            try requireCurrent(connection)
             // Plugins may omit expirationTimestamp; fall back to a short TTL rather
             // than caching forever, so rotated credentials are picked up.
             cachedExecToken = (result.token, result.expiry ?? Date().addingTimeInterval(Self.execTokenDefaultTTL))
@@ -2086,8 +2258,13 @@ actor K8sClient {
                 let pipe = Pipe()
                 let errPipe = Pipe()
 
-                // Resolve full path for common commands
-                process.executableURL = URL(fileURLWithPath: resolveCommand(exec.command))
+                let path = ProcessInfo.processInfo.environment["PATH"]
+                guard let program = resolveCommand(exec.command, path: path) else {
+                    continuation.resume(throwing: K8sError.authFailed(
+                        "the login helper \"\(exec.command)\" was not found. Put its full path in your kubeconfig, or open \(AppConstants.appName) from a Terminal that finds it."))
+                    return
+                }
+                process.executableURL = URL(fileURLWithPath: program)
                 process.arguments = exec.args
                 process.standardOutput = pipe
                 process.standardError = errPipe
@@ -2129,17 +2306,20 @@ actor K8sClient {
         }
     }
 
-    private static func resolveCommand(_ cmd: String) -> String {
+    /// Where a login helper lies: the usual folders, which an app opened from
+    /// the Dock doesn't have in its PATH, then the folders of PATH itself.
+    /// Relative PATH entries are skipped: they would mean "wherever we are".
+    static func resolveCommand(_ cmd: String, path: String?) -> String? {
         if cmd.hasPrefix("/") { return cmd }
-        // Search common paths
-        let paths = [
-            "/usr/local/bin/\(cmd)",
-            "/opt/homebrew/bin/\(cmd)",
-            "/usr/bin/\(cmd)",
-            "\(NSHomeDirectory())/.local/bin/\(cmd)",
-            "\(NSHomeDirectory())/bin/\(cmd)",
-        ]
-        return paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) ?? cmd
+        guard !cmd.isEmpty else { return nil }
+        let home = NSHomeDirectory()
+        let usual = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "\(home)/.local/bin", "\(home)/bin"]
+        let own = (path ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        return (usual + own).map { "\($0)/\(cmd)" }.first {
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0, isDirectory: &isFolder) && !isFolder.boolValue
+                && FileManager.default.isExecutableFile(atPath: $0)
+        }
     }
 
     // MARK: - TLS Session
@@ -2696,7 +2876,7 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
             if let keychain = TransientKeychain.shared.get() {
                 options[kSecImportExportKeychain as String] = keychain
                 if let access = TransientKeychain.shared.promptlessAccess(
-                    label: "K8Secret client certificate") {
+                    label: "\(AppConstants.appName) client certificate") {
                     options[kSecImportExportAccess as String] = access
                 }
                 k8sTrace("    createIdentity: macOS 14 — importing into this process's own keychain")

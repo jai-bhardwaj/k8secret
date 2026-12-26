@@ -95,7 +95,7 @@ enum PlaintextRule {
     }
 
     static func refusal(host: String) -> K8sError {
-        .networkError("\(host) is set to plain http:// in your kubeconfig. K8Secret would have to send "
+        .networkError("\(host) is set to plain http:// in your kubeconfig. \(AppConstants.appName) would have to send "
                       + "your login and your secrets over the network unencrypted, so it did not connect. "
                       + "Use https://, or run `kubectl proxy` and connect to http://localhost.")
     }

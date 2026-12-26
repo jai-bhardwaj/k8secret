@@ -4,19 +4,6 @@ struct SecretDetailView: View {
     @Environment(AppState.self) private var state
     @State private var tab = DetailTab.overview
 
-    /// What the user is looking at: cluster values with staged edits applied,
-    /// staged additions included, staged deletions excluded — the export must
-    /// match the screen, and say so when it differs from the cluster.
-    private var exportPairs: [(String, String)] {
-        var pairs: [(String, String)] = state.secretData
-            .filter { !state.deletions.contains($0.key) }
-            .map { ($0.key, state.modifications[$0.key] ?? $0.value) }
-        for (key, value) in state.additions.sorted(by: { $0.key < $1.key }) {
-            pairs.append((key, value))
-        }
-        return pairs
-    }
-
     private var stagedNote: String? {
         let staged = state.modifications.count + state.additions.count + state.deletions.count
         guard staged > 0 else { return nil }
@@ -40,12 +27,24 @@ struct SecretDetailView: View {
                 } else {
                     Color.clear
                 }
-            } else if state.loadingData {
+            } else if state.loadingData || (!state.secretIsLoaded && state.secretLoadError == nil) {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading secret data...")
                         .foregroundStyle(Theme.text2)
                         .font(.system(size: 12))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = state.secretLoadError {
+                ContentUnavailableView {
+                    Label("Could not load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("\(state.selectedSecret?.name ?? "This secret") was not read. \(error)")
+                } actions: {
+                    Button("Try Again") {
+                        Task { await state.unlockSecrets() }
+                    }
+                    .buttonStyle(Theme.PrimaryPill())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if state.isLocked {
@@ -176,8 +175,10 @@ struct SecretDetailView: View {
         .sheet(isPresented: $state.secretExportOpen) {
             EnvExportSheet(
                 title: state.selectedSecret?.name ?? "secret",
-                pairs: exportPairs,
-                stagedNote: stagedNote
+                pairs: state.secretExportPairs,
+                covered: true,
+                stagedNote: stagedNote,
+                leftOut: state.secretExportLeftOut
             )
                 .tooltipHost()
         }
@@ -357,15 +358,11 @@ struct KVRow: View {
     /// open doesn't stay on screen for the next screen share.
     static let revealDuration: Duration = .seconds(30)
 
-    /// Fixed-width mask so the dots don't leak the length of the secret.
-    /// Start and end visible, a *fixed* six dots between — enough to recognise
-    /// which credential this is ("sk_l…dK2m") without revealing it, and the
-    /// constant dot count still doesn't leak the value's length. Short values
-    /// stay fully masked: showing 8 of 10 characters wouldn't be masking.
-    static func mask(_ value: String) -> String {
-        if value.isEmpty { return "(empty)" }
-        guard value.count >= 12 else { return String(repeating: "•", count: 12) }
-        return value.prefix(4) + "••••••" + value.suffix(4)
+    /// What stands in for a covered value: the same twelve dots for every
+    /// value, so neither a character of it nor its length shows. Only an empty
+    /// value says so, because dots would claim there is one.
+    nonisolated static func mask(_ value: String) -> String {
+        value.isEmpty ? "(empty)" : "••••••••••••"
     }
 
     var body: some View {
@@ -385,6 +382,9 @@ struct KVRow: View {
             value
 
             HStack(spacing: 4) {
+                // Nothing to reveal, copy or edit in a binary value: what is
+                // held here is a description of it.
+                if !kv.isBinary {
                 Button {
                     isRevealed.toggle()
                 } label: {
@@ -406,6 +406,7 @@ struct KVRow: View {
                 .tip("Copy value (hidden from clipboard history, cleared after \(Int(SecretPasteboard.clearAfter))s)")
                 .accessibilityLabel("Copy value for \(kv.key)")
                 .disabled(kv.status == .deleted)
+                }
 
                 actions
             }
@@ -422,7 +423,15 @@ struct KVRow: View {
     /// someone opened the app.
     private var value: some View {
         HStack(spacing: 0) {
-                if isRevealed {
+                if kv.isBinary {
+                    // Not `kv.value`: its description names the size.
+                    Label("Binary value · locked, can't be edited here", systemImage: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.text3)
+                        .strikethrough(kv.status == .deleted)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if isRevealed {
                     Text(kv.value)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(kv.status == .deleted ? Theme.text3 : Theme.text2)
@@ -513,6 +522,7 @@ struct KVRow: View {
                 .tip("Undo delete")
                 .accessibilityLabel("Undo delete")
             } else {
+                if !kv.isBinary {
                 Button {
                     state.editingKey = K8sKeyValue(id: kv.key, key: kv.key, value: kv.value)
                 } label: {
@@ -522,6 +532,7 @@ struct KVRow: View {
                 .buttonStyle(IconButtonStyle())
                 .tip("Edit value")
                 .accessibilityLabel("Edit value")
+                }
 
                 Button {
                     state.stageDelete(key: kv.key)

@@ -9,24 +9,34 @@ struct DisconnectedView: View {
         VStack(spacing: 20) {
             Spacer()
 
-            Image(systemName: "exclamationmark.triangle")
+            // Nothing failed when the login file simply has other clusters in it.
+            Image(systemName: state.missingContext == nil ? "exclamationmark.triangle" : "server.rack")
                 .font(.system(size: 34))
                 .foregroundStyle(Theme.text3)
 
-            Text("Can't reach the cluster")
+            Text(state.missingContext == nil ? "Can't reach the cluster" : "Choose a cluster")
                 .font(.system(size: 16, weight: .bold))
 
             // The raw error in the prototype's errbox: mono, red hairline —
             // the actual message is the debugging clue, so it gets the frame.
-            Text(message)
-                .font(.system(size: 12, design: .monospaced))
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 440)
-                .background(Theme.soft(Theme.bad), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.bad, lineWidth: 1))
-                .textSelection(.enabled)
+            if let missing = state.missingContext {
+                Text("The cluster \"\(missing)\" is not in the login file in use now. \(AppConstants.appName) does not go to another one by itself.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.text2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 400)
+            } else {
+                Text(message)
+                    .font(.system(size: 12, design: .monospaced))
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: 440)
+                    .background(Theme.soft(Theme.bad), in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.bad, lineWidth: 1))
+                    .textSelection(.enabled)
+            }
 
             // Context picker — lets the user choose which cluster to connect to
             if !state.availableContexts.isEmpty {
@@ -38,7 +48,11 @@ struct DisconnectedView: View {
                     VStack(spacing: 4) {
                         ForEach(state.availableContexts, id: \.self) { ctx in
                             Button {
-                                Task { await state.connect(toContext: ctx) }
+                                Task {
+                                    // Another cluster is a switch: nothing of the old one may stay.
+                                    if ctx == state.context { await state.connect(toContext: ctx) }
+                                    else { await state.switchContext(ctx) }
+                                }
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "server.rack")
@@ -70,13 +84,15 @@ struct DisconnectedView: View {
                 .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                hintRow(icon: "terminal", text: "kubectl config use-context <name>")
-                hintRow(icon: "doc.text", text: "Check ~/.kube/config exists")
-                hintRow(icon: "network", text: "Ensure the cluster is reachable")
+            if state.missingContext == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    hintRow(icon: "terminal", text: "kubectl config use-context <name>")
+                    hintRow(icon: "doc.text", text: "Check \(Self.loginFile) exists")
+                    hintRow(icon: "network", text: "Ensure the cluster is reachable")
+                }
+                .padding()
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             }
-            .padding()
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
 
             Button {
                 Task { await state.connect() }
@@ -93,6 +109,12 @@ struct DisconnectedView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The file the app reads: KUBECONFIG when it is set, as in KubeConfig.
+    private static var loginFile: String {
+        let set = ProcessInfo.processInfo.environment["KUBECONFIG"] ?? ""
+        return set.isEmpty ? "~/.kube/config" : (set as NSString).abbreviatingWithTildeInPath
     }
 
     private func hintRow(icon: String, text: String) -> some View {

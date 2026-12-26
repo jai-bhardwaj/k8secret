@@ -12,10 +12,10 @@ struct ConfigMapsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "ConfigMaps",
-            subtitle: "\(state.configMaps.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .configmaps),
             changeScope: { state.namespaceMenuOpen = true }) {
             // The prototype's "+ New" — only when a namespace is scoped.
-            if !state.allNamespaces, state.selectedNamespace != nil {
+            if !state.allNamespaces, state.selectedNamespace != nil, state.listFailure(for: .configmaps) == nil {
                 Button("+ New") { creatingNew = true }
                     .buttonStyle(Theme.SoftPill())
                     .tip("Create an empty configmap in this namespace")
@@ -57,6 +57,9 @@ struct ConfigMapsListView: View {
         .overlay {
             if state.isInitialLoad {
                 ProgressView()
+            } else if let reason = state.listFailure(for: .configmaps) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read ConfigMaps",
+                          message: "In \(state.namespaceScopeName): \(reason).")
             } else if state.configMaps.isEmpty {
                 EmptyPane(icon: "slider.horizontal.3", title: "No ConfigMaps",
                           message: state.allNamespaces ? "No configmaps in any namespace." : "No configmaps in this namespace.")
@@ -171,6 +174,15 @@ struct ConfigMapDetailView: View {
                     ResourceYAMLView(type: .configmaps, namespace: cm.namespace, name: cm.name)
                 } else if state.loadingConfigMapData && state.configMapData.isEmpty {
                     Spacer(); ProgressView().frame(maxWidth: .infinity); Spacer()
+                } else if state.configMapData.isEmpty, let error = state.configMapLoadError {
+                    ContentUnavailableView {
+                        Label("Could not load", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text("\(cm.name) was not read. \(error)")
+                    } actions: {
+                        Button("Try Again") { Task { await state.loadConfigMapData() } }
+                            .buttonStyle(Theme.PrimaryPill())
+                    }
                 } else if state.configMapData.isEmpty {
                     ContentUnavailableView {
                         Label("Empty ConfigMap", systemImage: "slider.horizontal.3")
@@ -198,6 +210,7 @@ struct ConfigMapDetailView: View {
                 EnvExportSheet(
                     title: cm.name,
                     pairs: state.configMapData.map { ($0.key, $0.value) },
+                    covered: false,
                     stagedNote: nil
                 )
                     .tooltipHost()
@@ -211,6 +224,12 @@ struct ConfigMapDetailView: View {
         }
     }
 
+    private var notLoaded: Bool { state.configMapData.isEmpty && state.configMapLoadError != nil }
+    private var keyCount: String {
+        let n = state.configMapData.count
+        return notLoaded ? "not loaded" : "\(n) key\(n == 1 ? "" : "s")"
+    }
+
     private func header(_ cm: K8sConfigMap) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -219,7 +238,7 @@ struct ConfigMapDetailView: View {
                 Text(verbatim: cm.name)
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .fullName()
-                Text("\(state.configMapData.count) key\(state.configMapData.count == 1 ? "" : "s") · ConfigMap · created \(cm.age) ago")
+                Text("\(keyCount) · ConfigMap · created \(cm.age) ago")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text3)
             }
@@ -229,6 +248,7 @@ struct ConfigMapDetailView: View {
                 .buttonStyle(Theme.SoftPill())
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .tip("Add a key (⌥⌘N)")
+                .disabled(notLoaded)
             Button { showExport = true } label: { Label("Export .env", systemImage: "square.and.arrow.up") }
                 .buttonStyle(Theme.SoftPill())
                 .tip("Export every key as a .env file")

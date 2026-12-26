@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# K8Secret installer.
+# Installer for the Mac app formerly called K8Secret.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/install.sh | bash
 #
 # Reads the manifest at release/latest.json, downloads the DMG from
-# GitHub Releases, copies K8Secret.app into /Applications, and strips
+# GitHub Releases, copies the app into /Applications, and strips
 # the quarantine bit so Gatekeeper doesn't prompt (the app is ad-hoc
 # signed, not notarized).
 
 set -euo pipefail
 
-APP_NAME="K8Secret"
-# The program inside the app (CFBundleExecutable). pgrep looks at capitals, so
-# this is not the same as APP_NAME.
+# Internal names, unchanged since the app was called K8Secret. PROCESS_NAME is
+# the program inside the app (CFBundleExecutable); pgrep looks at capitals.
+OLD_NAME="K8Secret"
 PROCESS_NAME="k8secret"
+BUNDLE_ID="com.sujalsharma.k8secret"
 INSTALL_DIR="/Applications"
-MANIFEST_URL="https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/latest.json"
+MANIFEST_URL="https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/latest.json"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-    echo "K8Secret currently runs on macOS only. Windows + Linux are on the roadmap." >&2
+    echo "This app currently runs on macOS only. Windows + Linux are on the roadmap." >&2
     exit 1
 fi
 
@@ -33,14 +34,23 @@ echo "Fetching latest version..."
 MANIFEST="$(curl -fsSL "$MANIFEST_URL")"
 VERSION="$(printf '%s' "$MANIFEST" | json_field version)"
 DMG_URL="$(printf '%s' "$MANIFEST" | json_field url)"
-NOTES="$(printf '%s' "$MANIFEST" | json_field notes)"
 EXPECTED_SHA="$(printf '%s' "$MANIFEST" | json_field sha256)"
+# The manifest names the app from 0.7.3 on; without a name it is an older release.
+APP_NAME="$(printf '%s' "$MANIFEST" | json_field name)"
+APP_NAME="${APP_NAME:-$OLD_NAME}"
 
 [[ -n "$VERSION" && -n "$DMG_URL" ]] || { echo "Could not read the release manifest." >&2; exit 1; }
 
+# The name becomes part of a path that is replaced below, so: one plain word.
+if [[ ! "$APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]+$ ]]; then
+    echo "Refusing to install: unexpected app name in the manifest." >&2
+    exit 1
+fi
+
 # The manifest is remote data. Only fetch over HTTPS from the release host.
 case "$DMG_URL" in
-    https://github.com/jai-bhardwaj/k8secret/releases/download/*) ;;
+    https://github.com/jai-bhardwaj/lanternhex/releases/download/*) ;;
+    https://github.com/jai-bhardwaj/k8secret/releases/download/*) ;;  # the project's old name
     *) echo "Refusing to install: unexpected download URL '$DMG_URL'." >&2; exit 1 ;;
 esac
 
@@ -50,13 +60,13 @@ if [[ ! "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]; then
 fi
 
 echo "Installing $APP_NAME v$VERSION..."
-[[ -n "$NOTES" ]] && echo "  $NOTES"
 echo ""
 
 # Download DMG
-TMP_DMG="$(mktemp /tmp/K8Secret-XXXXX.dmg)"
+TMP_DIR="$(mktemp -d)"
+TMP_DMG="$TMP_DIR/app.dmg"
 # shellcheck disable=SC2317  # invoked by the EXIT trap, not called directly
-cleanup() { rm -f "$TMP_DMG"; }
+cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 curl -fSL --progress-bar "$DMG_URL" -o "$TMP_DMG"
 
@@ -78,7 +88,7 @@ if is_running; then
     echo "Quitting running $APP_NAME..."
     # "ignoring application responses": a dialog in the app must not block us here.
     osascript -e "ignoring application responses" \
-              -e "tell application \"$APP_NAME\" to quit" \
+              -e "tell application id \"$BUNDLE_ID\" to quit" \
               -e "end ignoring" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do
         is_running || break
@@ -100,7 +110,7 @@ if [[ -z "$MOUNT_DIR" || ! -d "$MOUNT_DIR/$APP_NAME.app" ]]; then
     exit 1
 fi
 # shellcheck disable=SC2317  # invoked by the EXIT trap, not called directly
-cleanup() { hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rm -f "$TMP_DMG"; }
+cleanup() { hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rm -rf "$TMP_DIR"; }
 
 # Stage the new version alongside the old one, then swap. The previous install is
 # only removed once the replacement is on disk, so a failure here can't leave the
@@ -115,6 +125,15 @@ if [[ -d "$INSTALL_DIR/$APP_NAME.app" ]]; then
     rm -rf "$INSTALL_DIR/$APP_NAME.app"
 fi
 mv "$STAGED" "$INSTALL_DIR/$APP_NAME.app"
+
+# The same app under its old name would be a second copy. Remove it, but only if
+# it really is ours.
+OLD_APP="$INSTALL_DIR/$OLD_NAME.app"
+if [[ "$APP_NAME" != "$OLD_NAME" && -d "$OLD_APP" ]] \
+    && [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD_APP/Contents/Info.plist" 2>/dev/null)" == "$BUNDLE_ID" ]]; then
+    echo "Removing the copy under the old name, $OLD_NAME.app..."
+    rm -rf "$OLD_APP"
+fi
 
 # If the build is properly signed and notarized, leave Gatekeeper alone — it can
 # validate the app on its own, which is the whole point of notarizing. Only fall
@@ -132,7 +151,7 @@ fi
 
 # Unmount (also handled by the EXIT trap on any early failure)
 hdiutil detach "$MOUNT_DIR" -quiet
-rm -f "$TMP_DMG"
+rm -rf "$TMP_DIR"
 trap - EXIT
 
 echo ""

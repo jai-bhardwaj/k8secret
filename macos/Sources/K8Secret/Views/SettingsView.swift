@@ -159,7 +159,7 @@ struct FeedbackSheet: View {
     private var diagnostics: String {
         """
         ---
-        K8Secret \(AppConstants.version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
+        \(AppConstants.appName) \(AppConstants.version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
         contexts: \(state.availableContexts.count) · k8s: \(state.k8sVersion.isEmpty ? "n/a" : state.k8sVersion)
         """
     }
@@ -236,7 +236,7 @@ struct FeedbackSheet: View {
     private func send() {
         var body = message
         if includeDiagnostics { body += "\n\n" + diagnostics }
-        var components = URLComponents(string: "https://github.com/jai-bhardwaj/k8secret/issues/new")!
+        var components = URLComponents(string: AppConstants.projectURL + "/issues/new")!
         components.queryItems = [
             URLQueryItem(name: "title", value: Self.title(from: message)),
             URLQueryItem(name: "body", value: body),

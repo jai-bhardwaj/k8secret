@@ -9,7 +9,7 @@ import Network
 final class NothingOnDiskTests: XCTestCase {
 
     private var dir: URL!
-    private var server: FakeCluster!
+    private var server: CookieCluster!
     private var cacheBefore: URLCache!
     private let kubeconfigBefore = ProcessInfo.processInfo.environment["KUBECONFIG"]
 
@@ -21,13 +21,13 @@ final class NothingOnDiskTests: XCTestCase {
         // temporary folder shows what they would have written.
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 20_000_000,
                                    directory: dir.appendingPathComponent("cache"))
-        server = try await FakeCluster.start()
+        server = try await CookieCluster.start()
     }
 
     override func tearDown() async throws {
         server.stop()
         URLCache.shared = cacheBefore
-        for cookie in HTTPCookieStorage.shared.cookies ?? [] where cookie.name == FakeCluster.cookieName {
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] where cookie.name == CookieCluster.cookieName {
             HTTPCookieStorage.shared.deleteCookie(cookie)
         }
         if let kubeconfigBefore { setenv("KUBECONFIG", kubeconfigBefore, 1) } else { unsetenv("KUBECONFIG") }
@@ -51,7 +51,7 @@ final class NothingOnDiskTests: XCTestCase {
         users:
         - name: fake
           user:
-            token: \(FakeCluster.token)
+            token: \(CookieCluster.token)
         """
         let file = dir.appendingPathComponent("kubeconfig")
         try yaml.write(to: file, atomically: true, encoding: .utf8)
@@ -60,7 +60,7 @@ final class NothingOnDiskTests: XCTestCase {
 
     /// Files under `folder` that contain any of the made-up values.
     private func leaks(in folder: URL) -> [String] {
-        let needles = [FakeCluster.secret, FakeCluster.token, FakeCluster.cookieValue].map { Data($0.utf8) }
+        let needles = [CookieCluster.secret, CookieCluster.token, CookieCluster.cookieValue].map { Data($0.utf8) }
         let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
         return (files?.allObjects as? [URL] ?? []).filter { file in
             guard let data = try? Data(contentsOf: file) else { return false }
@@ -75,7 +75,7 @@ final class NothingOnDiskTests: XCTestCase {
     func testTheStandardSettingsWouldSaveThem() async throws {
         let session = URLSession(configuration: .default)
         var request = URLRequest(url: URL(string: server.url + "/api/v1/namespaces/payments/secrets/app")!)
-        request.setValue("Bearer \(FakeCluster.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(CookieCluster.token)", forHTTPHeaderField: "Authorization")
         _ = try await session.data(for: request)
 
         var found: [String] = []
@@ -84,7 +84,7 @@ final class NothingOnDiskTests: XCTestCase {
             found = leaks(in: dir.appendingPathComponent("cache"))
         }
         XCTAssertFalse(found.isEmpty, "the fake cluster no longer reproduces the fault")
-        XCTAssertTrue((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == FakeCluster.cookieName })
+        XCTAssertTrue((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == CookieCluster.cookieName })
     }
 
     func testReadingASecretLeavesNothingBehind() async throws {
@@ -97,7 +97,7 @@ final class NothingOnDiskTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
 
         XCTAssertEqual(leaks(in: dir.appendingPathComponent("cache")), [])
-        XCTAssertFalse((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == FakeCluster.cookieName })
+        XCTAssertFalse((HTTPCookieStorage.shared.cookies ?? []).contains { $0.name == CookieCluster.cookieName })
         XCTAssertEqual(server.cookiesReceived, 0, "cookies are not kept in memory either")
     }
 
@@ -224,6 +224,19 @@ final class NothingOnDiskTests: XCTestCase {
         }
     }
 
+    /// A refused switch must not leave the client working in the old cluster.
+    func testARefusedSwitchToPlainHTTPLeavesTheOldCluster() async throws {
+        try useKubeconfig(server: server.url)
+        let client = K8sClient()
+        _ = try await client.connect()
+        try useKubeconfig(server: "http://cluster.invalid:8080")
+        do { _ = try await client.connect(); XCTFail("should have refused") } catch {}
+        do {
+            _ = try await client.getSecretData(namespace: "payments", name: "app")
+            XCTFail("still connected to the old cluster")
+        } catch {}
+    }
+
     func testDoesNotFollowARedirectToPlainHTTPElsewhere() async throws {
         try useKubeconfig(server: server.url)
         let client = K8sClient()
@@ -300,7 +313,7 @@ final class NothingOnDiskTests: XCTestCase {
 }
 
 /// A plain-HTTP stand-in for an API server, on this Mac only, with made-up data.
-private final class FakeCluster: @unchecked Sendable {
+private final class CookieCluster: @unchecked Sendable {
     static let secret = "bWFkZS11cC1zZWNyZXQtdmFsdWU="
     static let token = "made-up-login-token-4711"
     static let cookieName = "made-up-cookie"
@@ -320,8 +333,8 @@ private final class FakeCluster: @unchecked Sendable {
         listener = try NWListener(using: parameters)
     }
 
-    static func start() async throws -> FakeCluster {
-        let server = try FakeCluster()
+    static func start() async throws -> CookieCluster {
+        let server = try CookieCluster()
         await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
             server.listener.stateUpdateHandler = { if case .ready = $0 { ready.resume() } }
             server.listener.newConnectionHandler = { [weak server] in server?.serve($0) }

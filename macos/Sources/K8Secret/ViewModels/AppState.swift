@@ -5,9 +5,22 @@ import SwiftUI
 final class AppState {
     // Connection
     var context: String = "" {
-        didSet { if context != oldValue { favourites = Favourites.load(for: context) } }
+        didSet {
+            if context != oldValue {
+                favourites = Favourites.load(for: context)
+                leaveCluster(oldValue)
+            }
+        }
     }
     var availableContexts: [String] = []
+    /// The cluster refused to list its namespaces (403). The window then works
+    /// in one namespace at a time and asks for nothing cluster-wide.
+    var namespaceListRefused = false
+    /// Counts calls to `connect`, so a slow answer from a cluster the user has
+    /// since left cannot name the window after it.
+    private var connectAttempt = 0
+    /// Such an account usually may not read nodes either; ask once, not every 15 s.
+    private var clusterMetricsRefused = false
     var connectionState: ConnectionState = .connecting
     var k8sVersion: String = ""
     var clusterUser: String = ""
@@ -112,7 +125,7 @@ final class AppState {
     var secretResourceVersion: String?
     var deployments: [K8sDeployment] = []
     var pods: [K8sPod] = []
-    var podMetrics: [String: PodMetrics] = [:]  // keyed by pod name
+    var podMetrics: [String: PodMetrics] = [:]  // keyed by pod id, "namespace/name"
     var services: [K8sService] = []
     var configMaps: [K8sConfigMap] = []
     var cronJobs: [K8sCronJob] = []
@@ -127,6 +140,37 @@ final class AppState {
     /// The scope key lists are stamped with.
     var currentScopeKey: String {
         "\(context)|\(allNamespaces ? "*" : (selectedNamespace?.name ?? "—"))"
+    }
+
+    /// Why a list could not be read, and for which scope. Without it a refused
+    /// list looked like an empty one: "No Deployments" where there were six.
+    private struct ListFailure { let scope: String; let reason: String }
+    private var listFailures: [ResourceType: ListFailure] = [:]
+
+    /// The reason to show in place of the list; nil when there are rows to show
+    /// or the read was fine.
+    func listFailure(for type: ResourceType) -> String? {
+        guard let failure = listFailures[type], failure.scope == currentScopeKey,
+              loadedCount(for: type) == 0 else { return nil }
+        return failure.reason
+    }
+
+    /// "12 in payments", or no number at all when the list could not be read.
+    func listSubtitle(for type: ResourceType) -> String {
+        let place = allNamespaces ? "across all namespaces" : "in " + (selectedNamespace?.name ?? "—")
+        return listFailure(for: type) == nil ? "\(loadedCount(for: type)) \(place)" : "not readable \(place)"
+    }
+
+    private func emptyList(_ type: ResourceType) {
+        switch type {
+        case .secrets: secrets = []
+        case .deployments: deployments = []
+        case .pods: pods = []
+        case .services: services = []
+        case .configmaps: configMaps = []
+        case .cronjobs: cronJobs = []
+        case .ingresses: ingresses = []
+        }
     }
 
     /// Counts for every rail item in the current scope, so the rail is
@@ -179,6 +223,7 @@ final class AppState {
             guard type != onScreen, let list else { return }
             assign(list)
             listScopeStamp[type] = scope
+            listFailures[type] = nil
         }
         prefill(.secrets, sec) { self.secrets = $0 }
         prefill(.deployments, dep) { self.deployments = $0 }
@@ -203,7 +248,7 @@ final class AppState {
         return nil
     }
 
-    private func loadedCount(for type: ResourceType) -> Int? {
+    private func loadedCount(for type: ResourceType) -> Int {
         switch type {
         case .deployments: return deployments.count
         case .pods: return pods.count
@@ -216,7 +261,14 @@ final class AppState {
     }
     var ingresses: [K8sIngress] = []
     var clusterEvents: [K8sEvent] = []
+    /// Why the one namespace's events could not be read; nil when they were.
+    var clusterEventsError: String?
     var configMapData: [K8sKeyValue] = []
+    /// `resourceVersion` the open configmap was read at; every save sends it.
+    var configMapResourceVersion: String?
+    /// Why the selected ConfigMap could not be read; nil when it was. An empty
+    /// pane would otherwise claim that it has no keys.
+    var configMapLoadError: String?
     var loadingConfigMapData = false
     var events: [K8sEvent] = []
     var podLogs: String = ""
@@ -224,7 +276,13 @@ final class AppState {
 
     // Selection
     var selectedNamespace: K8sNamespace?
-    var selectedSecret: K8sSecret?
+    var selectedSecret: K8sSecret? {
+        didSet {
+            // The old values go with the old name, before the new ones arrive
+            // or fail to: they must never show, copy or export under another.
+            if oldValue?.id != selectedSecret?.id { dropSecretValues() }
+        }
+    }
     var selectedDeployment: K8sDeployment?
     var selectedPod: K8sPod?
     var selectedService: K8sService?
@@ -258,7 +316,31 @@ final class AppState {
         let path: String
         var text: String
     }
-    var yamlDraft: YAMLDraft?
+    /// One per cluster and resource: the same path names another object in
+    /// another cluster, and must never be offered this one's text.
+    private var yamlDrafts: [String: YAMLDraft] = [:]
+    var yamlDraft: YAMLDraft? {
+        get { yamlDrafts["\(context)|\(yamlResourcePath)"] }
+        set { yamlDrafts["\(context)|\(yamlResourcePath)"] = newValue }
+    }
+    /// The cluster `rawYAML` was read from; an Apply goes nowhere else.
+    private var yamlContext: String?
+
+    /// The window has moved from `old` to another cluster. A question asked, or
+    /// an editor opened, about the old one must not be answered in the new one.
+    private func leaveCluster(_ old: String) {
+        cancelConfirmation()
+        guard showYAMLEditor || !yamlResourcePath.isEmpty else { return }
+        let hadEdits = showYAMLEditor && yamlDrafts["\(old)|\(yamlResourcePath)"] != nil
+        showYAMLEditor = false
+        yamlResourcePath = ""
+        yamlContext = nil
+        rawYAML = ""
+        loadingYAML = false
+        if hadEdits {
+            showToast("The YAML editor was closed because you switched cluster. Edits you had not applied are back when you open it again in \(old).")
+        }
+    }
 
     // Changes
     var modifications: [String: String] = [:]
@@ -279,6 +361,25 @@ final class AppState {
     private(set) var parkedSecretEdits: [String: ParkedSecretEdits] = [:]
     /// The secret the shown values (and so any staged edits) belong to.
     private var loadedSecretKey: String?
+    /// Why the selected secret could not be read; nil when it was, or is loading.
+    private(set) var secretLoadError: String?
+    /// Counts loads, so a late reply to an earlier one is ignored.
+    private var secretLoad = 0
+
+    /// Whether the values held belong to the selected secret.
+    var secretIsLoaded: Bool {
+        selectedSecret.map { secretKey($0) == loadedSecretKey } ?? false
+    }
+
+    private func dropSecretValues() {
+        parkChanges()
+        secretLoad += 1
+        loadingData = false
+        loadedSecretKey = nil
+        secretLoadError = nil
+        secretData = []
+        secretResourceVersion = nil
+    }
 
     func secretKey(_ secret: K8sSecret) -> String {
         "\(context)|\(secret.namespace)|\(secret.name)"
@@ -308,6 +409,14 @@ final class AppState {
     // flowing.
     var lastUpdated: Date?
     var liveUpdatesInterrupted = false
+    /// The login may not read this list, so nothing is updating or reconnecting.
+    var liveUpdatesRefused = false
+
+    /// What the status bar says when updates are not flowing; nil when they are.
+    var liveUpdatesProblem: String? {
+        if liveUpdatesRefused { return "Not updating" }
+        return liveUpdatesInterrupted ? "Live updates reconnecting…" : nil
+    }
 
     // Loading states
     var loadingSecrets = false
@@ -355,7 +464,7 @@ final class AppState {
     var initialContext: String?
 
     // Client
-    private let client = K8sClient()
+    let client = K8sClient()
 
     init(initialContext: String? = nil) {
         self.initialContext = initialContext
@@ -533,8 +642,8 @@ final class AppState {
     }
 
     /// Get metrics for a specific pod
-    func metrics(for podName: String) -> PodMetrics? {
-        podMetrics[podName]
+    func metrics(for pod: K8sPod) -> PodMetrics? {
+        podMetrics[pod.id]
     }
 
     var displayedKVs: [DisplayKV] {
@@ -542,11 +651,11 @@ final class AppState {
 
         for kv in secretData {
             if deletions.contains(kv.key) {
-                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .deleted))
+                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .deleted, isBinary: kv.isBinary))
             } else if let newVal = modifications[kv.key] {
                 rows.append(DisplayKV(id: kv.key, key: kv.key, value: newVal, originalValue: kv.value, status: .modified))
             } else {
-                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .none))
+                rows.append(DisplayKV(id: kv.key, key: kv.key, value: kv.value, status: .none, isBinary: kv.isBinary))
             }
         }
 
@@ -557,11 +666,30 @@ final class AppState {
         if !kvSearch.isEmpty {
             rows = rows.filter {
                 $0.key.localizedCaseInsensitiveContains(kvSearch) ||
-                $0.value.localizedCaseInsensitiveContains(kvSearch)
+                // A binary value holds a description here, which names its size.
+                (!$0.isBinary && $0.value.localizedCaseInsensitiveContains(kvSearch))
             }
         }
 
         return rows
+    }
+
+    /// What the user is looking at: cluster values with staged edits applied,
+    /// staged additions included, staged deletions excluded — the export must
+    /// match the screen, and say so when it differs from the cluster.
+    var secretExportPairs: [(String, String)] {
+        var pairs: [(String, String)] = secretData
+            .filter { !$0.isBinary && !deletions.contains($0.key) }
+            .map { ($0.key, modifications[$0.key] ?? $0.value) }
+        for (key, value) in additions.sorted(by: { $0.key < $1.key }) {
+            pairs.append((key, value))
+        }
+        return pairs
+    }
+
+    /// Keys a .env can't carry, named in the export instead.
+    var secretExportLeftOut: [String] {
+        secretData.filter { $0.isBinary && !deletions.contains($0.key) }.map(\.key)
     }
 
     /// Check if a key already exists in the current secret.
@@ -573,24 +701,46 @@ final class AppState {
 
     private static let lastContextKey = "K8Secret.lastContext"
 
+    /// The remembered cluster, when the login file in use does not have it. No
+    /// cluster was tried, so this is a question and not a failure.
+    private(set) var missingContext: String?
+
     func connect(toContext: String? = nil) async {
+        connectAttempt += 1
+        let attempt = connectAttempt
         connectionState = .connecting
+        missingContext = nil
         launchPhase = 0
         // Load available contexts
-        if let contexts = try? await client.availableContexts() {
-            availableContexts = contexts
-        }
+        let contexts = try? await client.availableContexts()
+        guard attempt == connectAttempt else { return }
+        if let contexts { availableContexts = contexts }
         launchPhase = 1                      // kubeconfig read
-        // Priority: explicit arg > initialContext (for this window) > saved default
-        let targetContext = toContext ?? initialContext ?? UserDefaults.standard.string(forKey: Self.lastContextKey)
+        // Priority: explicit arg > initialContext (for this window) > the cluster
+        // this window already names (Retry) > saved default
+        let targetContext = toContext ?? initialContext ?? (context.isEmpty ? nil : context)
+            ?? UserDefaults.standard.string(forKey: Self.lastContextKey)
         // Consume initialContext so subsequent retries/switches don't force it
         if initialContext != nil && toContext == nil { initialContext = nil }
         do {
             let ctx = try await client.connect(context: targetContext)
+            let refused = await client.namespaceListRefused
+            guard attempt == connectAttempt else { return }
             launchPhase = 2                  // API server answered
             context = ctx
             UserDefaults.standard.set(ctx, forKey: Self.lastContextKey)
             loadClusterTint()
+
+            // Get user and preferred namespace from the kubeconfig context
+            var preferredNamespace: String?
+            if var cfg = try? KubeConfig.load() {
+                cfg.currentContext = ctx     // the one connected to, not the file's current one
+                clusterUser = cfg.activeUser()?.name ?? ""
+                preferredNamespace = cfg.activeNamespace()
+            }
+            // Before anything is read: with one namespace, every read is scoped to it.
+            namespaceListRefused = refused
+            if refused { useSingleNamespace(preferred: preferredNamespace) }
             connectionState = .connected
 
             // The window opens as soon as the API server answers (see
@@ -611,31 +761,43 @@ final class AppState {
             async let metricsRead: Void = loadClusterMetrics()
 
             // Fetch cluster info
-            if let ver = try? await client.getServerVersion() { k8sVersion = ver }
-            // Get user and preferred namespace from the kubeconfig context
-            var preferredNamespace: String?
-            if let cfg = try? KubeConfig.load() {
-                clusterUser = cfg.activeUser()?.name ?? ""
-                preferredNamespace = cfg.activeNamespace()
-            }
+            let ver = try? await client.getServerVersion()
+            guard attempt == connectAttempt else { return }
+            if let ver { k8sVersion = ver }
 
-            await loadNamespaces()
-            await selectInitialNamespace(preferred: preferredNamespace)
+            if refused {
+                if launchPhase == 2 { launchPhase = 3 }
+                await loadResourcesForCurrentType()
+                guard attempt == connectAttempt else { return }
+                refreshSidebarCounts()
+            } else {
+                await loadNamespaces()
+                guard attempt == connectAttempt else { return }
+                await selectInitialNamespace(preferred: preferredNamespace)
+            }
             await metricsRead
+            guard attempt == connectAttempt else { return }
             startClusterMetricsPolling()
             // The window opens on Overview, whose .task fired before there was
             // a connection, so its read is redone above (overviewRead).
             await overviewRead
+            guard attempt == connectAttempt else { return }
             if selectedDestination == .overview {
                 startDestinationPolling(every: 10) { [weak self] in await self?.loadOverview() }
+            } else if selectedDestination == .events {
+                await loadClusterEvents()
             }
         } catch {
+            guard attempt == connectAttempt else { return }
+            if case K8sError.contextMissing(let name) = error { missingContext = name }
             connectionState = .disconnected(error.localizedDescription)
         }
     }
 
     func switchContext(_ newContext: String) async {
         guard newContext != context else { return }
+        // A question asked about the old cluster must not be answered in the new one.
+        cancelConfirmation()
         UserDefaults.standard.set(newContext, forKey: Self.lastContextKey)
         Self.rememberRecentContext(newContext)
         // Show where you're going at once: the pill, crumbs and tint change
@@ -649,6 +811,19 @@ final class AppState {
         // staging → production the window still listed the old cluster's workloads,
         // which is both wrong and a genuinely dangerous thing to act on.
         selectedNamespace = nil
+        allNamespaces = false
+        namespaceListRefused = false
+        clusterMetricsRefused = false
+        clusterCPUPercent = 0
+        clusterMemPercent = 0
+        clusterCPUUsed = ""
+        clusterCPUTotal = ""
+        clusterMemUsed = ""
+        clusterMemTotal = ""
+        k8sVersion = ""
+        clusterUser = ""
+        namespacePodCounts = [:]
+        namespaceCountsAt = nil
         namespaces = []
         namespaceSearch = ""
         clearSelections()
@@ -660,6 +835,7 @@ final class AppState {
         cronJobs = []
         ingresses = []
         clusterEvents = []
+        clusterEventsError = nil
         overviewDeployments = []
         overviewPods = []
         overviewDeploymentsError = nil
@@ -696,6 +872,40 @@ final class AppState {
         }
     }
 
+    /// Work in one namespace of a cluster that will not list them: the one
+    /// already open (a retry), else the kubeconfig's, else `default`.
+    private func useSingleNamespace(preferred: String?) {
+        allNamespaces = false
+        let name = selectedNamespace?.name ?? preferred.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
+        let ns = K8sNamespace(id: name, name: name, status: "Unknown")
+        if !namespaces.contains(where: { $0.name == name }) { namespaces.append(ns) }
+        selectedNamespace = ns
+    }
+
+    /// Open a namespace by typing its name, for clusters that will not list
+    /// them. Returns false, changing nothing, when it cannot be a namespace name.
+    @discardableResult
+    func openNamespace(named typed: String) async -> Bool {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isNamespaceName(name) else { return false }
+        let ns = namespaces.first { $0.name == name }
+            ?? K8sNamespace(id: name, name: name, status: "Unknown")
+        if !namespaces.contains(ns) { namespaces.append(ns) }
+        await selectNamespace(ns)
+        return true
+    }
+
+    /// Kubernetes' own rule (RFC 1123 label).
+    nonisolated static func isNamespaceName(_ name: String) -> Bool {
+        name.count <= 63
+            && name.range(of: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", options: .regularExpression) != nil
+    }
+
+    /// The one namespace cluster-wide screens must keep to, or nil for all.
+    private var onlyNamespace: String? {
+        namespaceListRefused ? selectedNamespace?.name : nil
+    }
+
     /// Only auto-select when the user hasn't chosen anything yet.
     var shouldSelectInitialNamespace: Bool {
         selectedNamespace == nil && !allNamespaces && !namespaces.isEmpty
@@ -710,10 +920,14 @@ final class AppState {
     }
 
     func loadNamespaces() async {
+        let attempt = connectAttempt
         do {
-            namespaces = try await client.listNamespaces()
+            let listed = try await client.listNamespaces()
+            guard attempt == connectAttempt else { return }
+            namespaces = listed
             if launchPhase == 2 { launchPhase = 3 }   // namespaces in hand
         } catch {
+            guard attempt == connectAttempt else { return }
             showToast("Failed to load namespaces: \(error.localizedDescription)", isError: true)
         }
     }
@@ -733,12 +947,39 @@ final class AppState {
         Task { await loadSidebarCounts() }
     }
 
+    /// Go to the namespace of something the user picked. When it is the open one
+    /// already, nothing is thrown away and read again.
+    func enterNamespace(_ name: String) async {
+        if allNamespaces { await selectNamespaceScope(all: false) }
+        guard selectedNamespace?.name != name,
+              let ns = namespaces.first(where: { $0.name == name }) else { return }
+        await selectNamespace(ns)
+    }
+
     func selectNamespace(_ ns: K8sNamespace) async {
         if allNamespaces { allNamespaces = false }
         selectedNamespace = ns
         clearSelections()
+        if namespaceListRefused { await reloadSingleNamespaceScreens() }
         await loadResourcesForCurrentType()
         refreshSidebarCounts()
+    }
+
+    /// Overview, Events and the menu's counts normally span the cluster, so a
+    /// namespace change leaves them alone. With one namespace they follow it.
+    private func reloadSingleNamespaceScreens() async {
+        overviewDeployments = []
+        overviewPods = []
+        overviewDeploymentsError = nil
+        overviewPodsError = nil
+        overviewErrorDetail = nil
+        overviewLoaded = false
+        clusterEvents = []
+        clusterEventsError = nil
+        namespacePodCounts = [:]
+        namespaceCountsAt = nil
+        if selectedDestination == .overview { await loadOverview() }
+        if selectedDestination == .events { await loadClusterEvents() }
     }
 
     private func clearSelections() {
@@ -810,6 +1051,7 @@ final class AppState {
 
     private func startDestinationPolling(every seconds: Double,
                                          _ tick: @escaping @MainActor () async -> Void) {
+        destinationPollTask?.cancel()   // one poll at a time, also after a switch
         destinationPollTask = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 try? await Task.sleep(for: .seconds(seconds))
@@ -826,7 +1068,7 @@ final class AppState {
 
     /// Scope the window to one namespace, or to all of them.
     func selectNamespaceScope(all: Bool) async {
-        guard allNamespaces != all else { return }
+        guard allNamespaces != all, !(all && namespaceListRefused) else { return }
         allNamespaces = all
         clearSelections()
         await loadResourcesForCurrentType()
@@ -915,29 +1157,53 @@ final class AppState {
         guard selectedNamespace != nil || allNamespaces else { return }
         let ns = selectedNamespace ?? K8sNamespace(id: "*", name: "*", status: "Active")
         let wasAll = allNamespaces
+        let attempt = connectAttempt
         // Switching namespaces twice in quick succession leaves two loads racing,
         // and the slower one wins by arriving last — the list then shows a
         // namespace the sidebar says you left.
         func stillCurrent() -> Bool {
-            wasAll ? allNamespaces : (!allNamespaces && selectedNamespace?.name == ns.name)
+            attempt == connectAttempt
+                && (wasAll ? allNamespaces : (!allNamespaces && selectedNamespace?.name == ns.name))
+        }
+        // Taken now: the user may open another screen before the answer is here.
+        let type = selectedResourceType, scope = currentScopeKey
+        /// A read broken off by a switch, or by leaving, is not news to the user.
+        /// The pane says why there is no list; a message is only needed when
+        /// rows from an earlier read are still on screen.
+        func failed(_ error: Error) {
+            guard stillCurrent(), !Task.isCancelled else { return }
+            // Rows of the namespace just left must not stand under this one's name.
+            if listScopeStamp[type] != scope { emptyList(type) }
+            let reason = Self.shortReason(error)
+            listFailures[type] = ListFailure(scope: scope, reason: reason)
+            if loadedCount(for: type) > 0 {
+                showToast("Couldn't refresh \(type.rawValue): \(reason). This is the last list that was read.",
+                          isError: true)
+            }
         }
         /// Stamp the freshly-loaded list with the scope it belongs to.
         func stamp() {
-            listScopeStamp[selectedResourceType] = currentScopeKey
+            listScopeStamp[type] = scope
+            listFailures[type] = nil
+            lastUpdated = Date()
         }
-        switch selectedResourceType {
+        switch type {
         case .secrets:
             loadingSecrets = true
             do { let listed = try await listScoped { [client] in try await client.listSecrets(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.secrets, listed); stamp() } }
-            catch { showToast("Failed to load secrets: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             loadingSecrets = false
         case .deployments:
             loadingDeployments = true
             do { let listed = try await listScoped { [client] in try await client.listDeployments(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.deployments, listed); stamp() } }
-            catch { showToast("Failed to load deployments: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             loadingDeployments = false
+            if stillCurrent(), selectedDestination == .resource(.deployments) {
+                await loadDeploymentUsage()
+                if stillCurrent(), selectedDestination == .resource(.deployments) { startUsagePolling() }
+            }
         case .pods:
             loadingPods = true
             if wasAll {
@@ -948,15 +1214,11 @@ final class AppState {
                 do {
                     let listed = try await listScoped { [client] in try await client.listPods(namespace: $0) }
                     if stillCurrent() { setIfChanged(\.pods, listed); stamp() }
-                    var merged: [String: PodMetrics] = [:]
-                    for name in scopedNamespaceNames {
-                        if let metrics = try? await client.getPodMetrics(namespace: name) {
-                            for m in metrics { merged[m.name] = m }
-                        }
+                    if let metrics = try? await client.getPodMetrics(namespace: nil), stillCurrent() {
+                        setIfChanged(\.podMetrics, Self.byPod(metrics))
                     }
-                    if stillCurrent() { setIfChanged(\.podMetrics, merged) }
                 }
-                catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
+                catch { failed(error) }
                 loadingPods = false
             } else {
                 do {
@@ -966,33 +1228,36 @@ final class AppState {
                     let page = try await client.listPodsWithVersion(namespace: ns.name)
                     if stillCurrent() { setIfChanged(\.pods, page.pods); stamp() }
                     if let metrics = try? await client.getPodMetrics(namespace: ns.name), stillCurrent() {
-                        setIfChanged(\.podMetrics, Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) }))
+                        setIfChanged(\.podMetrics, Self.byPod(metrics))
                     }
                 }
-                catch { showToast("Failed to load pods: \(error.localizedDescription)", isError: true) }
+                catch { failed(error) }
                 loadingPods = false
                 // A manual refresh re-lists, but the watch is already delivering
                 // changes — restarting it would drop the stream and re-list again.
-                if restartWatch { startMetricsPolling() }
+                // Unless it gave up on a refusal, which may be over by now.
+                if stillCurrent(), selectedResourceType == .pods, restartWatch || liveUpdatesRefused {
+                    startMetricsPolling()
+                }
             }
         case .services:
             stopMetricsPolling()
             loadingServices = true
             do { let listed = try await listScoped { [client] in try await client.listServices(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.services, listed); stamp() } }
-            catch { showToast("Failed to load services: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             loadingServices = false
         case .configmaps:
             loadingConfigMaps = true
             do { let listed = try await listScoped { [client] in try await client.listConfigMaps(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.configMaps, listed); stamp() } }
-            catch { showToast("Failed to load configmaps: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             loadingConfigMaps = false
         case .cronjobs:
             loadingCronJobs = true
             do { let listed = try await listScoped { [client] in try await client.listCronJobs(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.cronJobs, listed); stamp() } }
-            catch { showToast("Failed to load cronjobs: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             // Run history rides along: recent Jobs, matched to owners in the view.
             if let runs = try? await listScoped({ [client] in try await client.listJobs(namespace: $0) }),
                stillCurrent() {
@@ -1003,7 +1268,7 @@ final class AppState {
             loadingIngresses = true
             do { let listed = try await listScoped { [client] in try await client.listIngresses(namespace: $0) }
                  if stillCurrent() { setIfChanged(\.ingresses, listed); stamp() } }
-            catch { showToast("Failed to load ingresses: \(error.localizedDescription)", isError: true) }
+            catch { failed(error) }
             loadingIngresses = false
         }
     }
@@ -1013,6 +1278,8 @@ final class AppState {
     func selectConfigMap(_ cm: K8sConfigMap) async {
         selectedConfigMap = cm
         configMapData = []
+        configMapResourceVersion = nil
+        configMapLoadError = nil
         await loadConfigMapData()
     }
 
@@ -1023,13 +1290,19 @@ final class AppState {
             let result = try await client.getConfigMapData(namespace: cm.namespace, name: cm.name)
             // Same late-reply guard as secrets: values must never land under a
             // different name than they belong to.
-            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace)
-                    || allNamespaces && selectedConfigMap?.name == cm.name else {
+            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace) else {
                 loadingConfigMapData = false
                 return
             }
-            configMapData = result.sorted { $0.key < $1.key }
+            configMapData = result.items
+            configMapResourceVersion = result.resourceVersion
+            configMapLoadError = nil
         } catch {
+            guard isStillSelected(kind: "ConfigMap", name: cm.name, namespace: cm.namespace) else {
+                loadingConfigMapData = false
+                return
+            }
+            configMapLoadError = error.localizedDescription
             showToast("Failed to load configmap: \(error.localizedDescription)", isError: true)
         }
         loadingConfigMapData = false
@@ -1065,26 +1338,55 @@ final class AppState {
     /// user typed when it did not.
     @discardableResult
     func saveConfigMapKey(namespace: String, name: String, key: String, value: String) async -> Bool {
+        guard let version = configMapVersion(namespace: namespace, name: name) else { return false }
         do {
-            try await client.patchConfigMapKey(namespace: namespace, name: name, key: key, value: value)
+            try await client.patchConfigMapKey(namespace: namespace, name: name, key: key, value: value,
+                                               resourceVersion: version)
             showToast("\(key) saved")
             await loadConfigMapData()
             await refreshCurrentResource()
             return true
         } catch {
-            showToast("Save failed: \(error.localizedDescription)", isError: true)
+            if case K8sError.requestFailed(409, _) = error {
+                await reportConfigMapConflict(name: name, key: key)
+            } else {
+                showToast("Save failed: \(error.localizedDescription)", isError: true)
+            }
             return false
         }
     }
 
+    /// The version a write must be based on, or nil (and a message) when the
+    /// configmap's current values were never read.
+    private func configMapVersion(namespace: String, name: String) -> String? {
+        if isStillSelected(kind: "ConfigMap", name: name, namespace: namespace),
+           let version = configMapResourceVersion { return version }
+        showToast("\(name) hasn't loaded, so nothing was changed. Open it again first.", isError: true)
+        return nil
+    }
+
+    /// Someone else wrote first. Show their values, so the next save is made
+    /// knowing them.
+    private func reportConfigMapConflict(name: String, key: String) async {
+        await loadConfigMapData()
+        showToast("\(name) changed in the cluster since you opened it, so \(key) was not changed. The list now shows the current values: check them, then try again.",
+                  isError: true)
+    }
+
     func removeConfigMapKey(namespace: String, name: String, key: String) async {
+        guard let version = configMapVersion(namespace: namespace, name: name) else { return }
         do {
-            try await client.deleteConfigMapKey(namespace: namespace, name: name, key: key)
+            try await client.deleteConfigMapKey(namespace: namespace, name: name, key: key,
+                                                resourceVersion: version)
             showToast("\(key) deleted")
             await loadConfigMapData()
             await refreshCurrentResource()
         } catch {
-            showToast("Delete failed: \(error.localizedDescription)", isError: true)
+            if case K8sError.requestFailed(409, _) = error {
+                await reportConfigMapConflict(name: name, key: key)
+            } else {
+                showToast("Delete failed: \(error.localizedDescription)", isError: true)
+            }
         }
     }
 
@@ -1120,12 +1422,16 @@ final class AppState {
         // A failed read is reported as a failure, never as an empty list: an
         // empty list scores as "100% healthy", so a cluster the app could not
         // read at all (no RBAC, API down) used to be called all-clear.
+        // (Unless the cluster allows only one namespace at a time.)
+        guard connectionState != .connecting else { return }   // `connect` reads it when it can
+        let only = onlyNamespace, attempt = connectAttempt
         async let deps = Self.capture { [client] in
-            try await client.listDeployments(namespace: nil) }
+            try await client.listDeployments(namespace: only) }
         async let pds = Self.capture { [client] in
-            try await client.listPods(namespace: nil) }
+            try await client.listPods(namespace: only) }
         let (d, p) = await (deps, pds)
-        guard selectedDestination == .overview else { return }
+        // Kept on any screen: ⌘K searches these lists, and asks for them itself.
+        guard attempt == connectAttempt, only == onlyNamespace else { return }
         var details: [String] = []
         switch d {
         case .success(let list): setIfChanged(\.overviewDeployments, list); setIfChanged(\.overviewDeploymentsError, nil)
@@ -1141,7 +1447,7 @@ final class AppState {
         }
         setIfChanged(\.overviewErrorDetail, details.isEmpty ? nil : details.joined(separator: "\n\n"))
         setIfChanged(\.overviewLoaded, true)
-        lastUpdated = Date()
+        if selectedDestination == .overview { lastUpdated = Date() }
     }
 
     /// A few words for why a read failed, fit for a sentence; the API's full
@@ -1206,6 +1512,12 @@ final class AppState {
         }
         if var metadata = object["metadata"] as? [String: Any] {
             metadata.removeValue(forKey: "managedFields")
+            // `kubectl apply` keeps a full copy of the secret in this note.
+            let lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
+            if redactingData, var notes = metadata["annotations"] as? [String: Any], notes[lastApplied] != nil {
+                notes[lastApplied] = "‹hidden — it repeats this secret's values›"
+                metadata["annotations"] = notes
+            }
             object["metadata"] = metadata
         }
         if redactingData {
@@ -1254,30 +1566,25 @@ final class AppState {
         if let at = namespaceCountsAt, Date().timeIntervalSince(at) < 30 { return }
         // A failed read shows no counts at all, not a "0" beside every
         // namespace: zero is a claim about the namespace, and it would be false.
-        guard let pods = try? await listAcrossAll({ [client] in
-            try await client.listPods(namespace: $0) }) else {
+        let only = onlyNamespace, attempt = connectAttempt
+        let read = try? await client.listPods(namespace: only)
+        guard attempt == connectAttempt, only == onlyNamespace else { return }
+        guard let pods = read else {
             namespacePodCounts = [:]
             return
         }
         // Every known namespace gets an entry: an empty namespace reads "0",
         // which is information, rather than a blank, which looks like a gap.
         var counts: [String: Int] = [:]
-        for ns in namespaces { counts[ns.name] = 0 }
+        for ns in namespaces where only == nil || ns.name == only { counts[ns.name] = 0 }
         for pod in pods { counts[pod.namespace, default: 0] += 1 }
         namespacePodCounts = counts
         namespaceCountsAt = Date()
     }
 
-    private func listAcrossAll<T: Sendable>(
-        _ fetch: @escaping @Sendable (String?) async throws -> [T]
-    ) async throws -> [T] {
-        // One cluster-wide request. This runs on every launch for the Overview,
-        // so fanning out per namespace made the cost of opening the app scale
-        // with how many namespaces the cluster happens to have.
-        try await fetch(nil)
-    }
-
     func loadClusterEvents() async {
+        guard connectionState != .connecting else { return }   // `connect` reads it when it can
+        let only = onlyNamespace, attempt = connectAttempt
         loadingClusterEvents = true
         defer { loadingClusterEvents = false }
 
@@ -1290,17 +1597,25 @@ final class AppState {
         // clusters where events matter most.
         var fetched: [K8sEvent]
         do {
-            fetched = try await client.getEvents(namespace: nil, fieldSelector: nil)
+            fetched = try await client.getEvents(namespace: only, fieldSelector: nil)
         } catch {
+            guard attempt == connectAttempt else { return }
+            if only != nil {
+                guard only == onlyNamespace else { return }
+                // Say so: "no events" would be a claim about the namespace.
+                clusterEventsError = Self.shortReason(error)
+                return
+            }
             // No permission to read events cluster-wide is common and fine; fall
             // back to per-namespace, keeping whatever each one gives us.
             fetched = await eventsPerNamespace()
         }
-        if fetched.isEmpty, !namespaces.isEmpty {
+        if fetched.isEmpty, only == nil, !namespaces.isEmpty {
             fetched = await eventsPerNamespace()
         }
 
-        guard selectedDestination == .events else { return }
+        guard selectedDestination == .events, attempt == connectAttempt, only == onlyNamespace else { return }
+        clusterEventsError = nil
         // Newest first; the feed answers "what just happened".
         clusterEvents = fetched.sorted { ($0.lastSeen ?? .distantPast) > ($1.lastSeen ?? .distantPast) }
     }
@@ -1346,7 +1661,10 @@ final class AppState {
         // every secret opened from an all-namespace list read as empty.
         guard let secret = selectedSecret else { return }
         let ns = secret.namespace
+        secretLoad += 1
+        let load = secretLoad
         loadingData = true
+        secretLoadError = nil
         do {
             let result = try await client.getSecretData(namespace: ns, name: secret.name)
             // Decrypted values under the wrong name is the worst version of this
@@ -1354,10 +1672,7 @@ final class AppState {
             // were shown its contents as though they belonged to the one named on
             // screen. `secretResourceVersion` is the save's precondition, so it
             // has to describe the same secret as the values beside it.
-            guard isStillSelected(kind: "Secret", name: secret.name, namespace: ns) else {
-                loadingData = false
-                return
-            }
+            guard load == secretLoad else { return }
             secretData = result.items
             secretResourceVersion = result.resourceVersion
             let key = secretKey(secret)
@@ -1372,6 +1687,13 @@ final class AppState {
                 showToast("Restored \(changeCount) unapplied change\(changeCount == 1 ? "" : "s") to \(secret.name) in \(ns).")
             }
         } catch {
+            guard load == secretLoad else { return }
+            // Nothing read means nothing to show. Staged edits (if any) stay,
+            // with the values and version they were made against.
+            if !hasChanges {
+                dropSecretValues()
+                secretLoadError = error.localizedDescription
+            }
             showToast("Failed to load secret data: \(error.localizedDescription)", isError: true)
         }
         loadingData = false
@@ -1379,17 +1701,26 @@ final class AppState {
 
     // MARK: - Bulk Import
 
-    func bulkImport(pairs: [(String, String)], replace: Bool) {
+    func bulkImport(pairs imported: [(String, String)], replace: Bool) {
+        // A binary value can't come from text, and the text older exports wrote
+        // in its place is not a value: neither may touch what is stored.
+        let locked = Set(secretData.filter(\.isBinary).map(\.key))
+        let pairs = imported.filter { !locked.contains($0.0) && !K8sKeyValue.isBinaryPlaceholder($0.1) }
+        let skipped = imported.count - pairs.count
+        let skippedNote = skipped == 0 ? "" : " · \(skipped) binary value\(skipped == 1 ? "" : "s") left as \(skipped == 1 ? "it is" : "they are")"
+
         if replace {
             // Mark all existing keys for deletion
-            for kv in secretData {
-                if !pairs.contains(where: { $0.0 == kv.key }) {
+            for kv in secretData where !kv.isBinary {
+                if !imported.contains(where: { $0.0 == kv.key }) {
                     deletions.insert(kv.key)
+                    modifications.removeValue(forKey: kv.key)
                 }
             }
         }
         var staged = 0
         for (key, value) in pairs {
+            deletions.remove(key)
             if secretData.contains(where: { $0.key == key }) {
                 modifications[key] = value
             } else {
@@ -1402,9 +1733,9 @@ final class AppState {
         // nothing is written until Apply, but the user should see the scope now
         // rather than discovering it in the confirmation dialog.
         if replace && !deletions.isEmpty {
-            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") · \(deletions.count) existing key\(deletions.count == 1 ? "" : "s") marked for deletion")
+            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") · \(deletions.count) existing key\(deletions.count == 1 ? "" : "s") marked for deletion\(skippedNote)")
         } else {
-            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") — review, then Apply")
+            showToast("Staged \(staged) key\(staged == 1 ? "" : "s") — review, then Apply\(skippedNote)")
         }
     }
 
@@ -1435,6 +1766,8 @@ final class AppState {
 
     func loadRawYAML(apiPath: String) async {
         yamlResourcePath = apiPath
+        let loadContext = context
+        yamlContext = loadContext
         loadingYAML = true
         do {
             let data = try await client.getRawResource(path: apiPath)
@@ -1452,10 +1785,10 @@ final class AppState {
             // the editor would be showing one resource while aimed at another.
             // The API server rejects a name mismatch, but the editor should never
             // get into that state to begin with.
-            guard yamlResourcePath == apiPath else { return }
+            guard yamlResourcePath == apiPath, context == loadContext else { return }
             rawYAML = YAMLSerializer.serialize(json)
         } catch {
-            guard yamlResourcePath == apiPath else { return }
+            guard yamlResourcePath == apiPath, context == loadContext else { return }
             rawYAML = "# Error loading resource: \(error.localizedDescription)"
         }
         loadingYAML = false
@@ -1498,16 +1831,25 @@ final class AppState {
             return
         }
 
+        let path = yamlResourcePath
+        let applyContext = context
+        let removed = Self.dataKeysRemoved(from: rawYAML, to: text)
         confirm(
             title: "Replace this resource?",
             message: "The edited YAML will replace the live object in full. Fields you removed will be removed from the cluster."
+                + (removed.isEmpty ? "" : "\n\nKeys that will be deleted: \(removed.joined(separator: ", ")).")
                 + productionWarning,
             confirmLabel: "Apply",
             destructive: true
         ) { [weak self] in
             guard let self else { return }
-            let path = self.yamlResourcePath
+            // Only the object that was asked about, in the cluster it was in.
+            guard self.yamlResourcePath == path, self.context == applyContext else { return }
             if await self.applyRawYAML(text) {
+                guard self.context == applyContext else {
+                    self.yamlDrafts["\(applyContext)|\(path)"] = nil
+                    return
+                }
                 // Applied: the draft is spent. Reload so a reopened editor
                 // starts from the new resourceVersion, not the one just used.
                 self.yamlDraft = nil
@@ -1517,10 +1859,25 @@ final class AppState {
         }
     }
 
+    /// Keys in `old`'s data that `new` no longer has.
+    nonisolated static func dataKeysRemoved(from old: String, to new: String) -> [String] {
+        func keys(_ yaml: YAMLValue, _ section: String) -> Set<String> {
+            Set((yaml[section]?.mapValue ?? [:]).keys)
+        }
+        let after = YAMLParser.parse(new)
+        return keys(YAMLParser.parse(old), "data")
+            .subtracting(keys(after, "data")).subtracting(keys(after, "stringData")).sorted()
+    }
+
     /// PUT `text` to `yamlResourcePath`. Returns whether it landed.
     @discardableResult
     func applyRawYAML(_ text: String) async -> Bool {
         guard !yamlResourcePath.isEmpty else { return false }
+        guard yamlContext == context, connectionState == .connected else {
+            showToast("You are no longer connected to the cluster this was opened from, so nothing was applied.",
+                      isError: true)
+            return false
+        }
 
         // The parser handles a subset of YAML. Anything outside it would be applied
         // to a live resource in a shape the user didn't write, so refuse instead.
@@ -1639,14 +1996,53 @@ final class AppState {
                       self.selectedResourceType == .pods else { break }
 
                 if let metrics = try? await self.client.getPodMetrics(namespace: ns.name) {
-                    // Namespace can change while this is in flight, and pod
-                    // metrics key on bare name — so one namespace's readings can
-                    // land against another's identically-named pods.
+                    // Namespace can change while this is in flight.
                     guard !Task.isCancelled, self.selectedNamespace?.name == ns.name else { break }
-                    let updated = Dictionary(uniqueKeysWithValues: metrics.map { ($0.name, $0) })
+                    let updated = Self.byPod(metrics)
                     if updated != self.podMetrics { self.podMetrics = updated }
                     self.lastUpdated = Date()
                 }
+            }
+        }
+    }
+
+    private static func byPod(_ metrics: [PodMetrics]) -> [String: PodMetrics] {
+        Dictionary(metrics.map { ("\($0.namespace)/\($0.name)", $0) }) { _, last in last }
+    }
+
+    /// What a deployment uses is the sum over its pods, so the Deployments
+    /// screen needs both the pods and their readings. Neither is this screen's
+    /// own list: when one can't be read, the rows show no usage figures.
+    @discardableResult
+    private func loadDeploymentUsage() async -> Bool {
+        let scope = currentScopeKey, attempt = connectAttempt
+        guard allNamespaces || selectedNamespace != nil else { return false }
+        let ns = allNamespaces ? nil : selectedNamespace?.name
+        async let podRead = try? client.listPods(namespace: ns)
+        async let metricsRead = try? client.getPodMetrics(namespace: ns)
+        let (listed, metrics) = await (podRead, metricsRead)
+        guard !Task.isCancelled, attempt == connectAttempt, scope == currentScopeKey,
+              selectedDestination == .resource(.deployments) else { return false }
+        if let listed {
+            setIfChanged(\.pods, listed)
+            listScopeStamp[.pods] = scope
+            listFailures[.pods] = nil
+        }
+        // No reading is no figure, rather than the last one for ever.
+        setIfChanged(\.podMetrics, Self.byPod(metrics ?? []))
+        return listed != nil && metrics != nil
+    }
+
+    /// Every 15 seconds, as often as metrics-server measures. Ends when the
+    /// cluster has no readings to give; a refresh of the screen starts it again.
+    private func startUsagePolling() {
+        stopMetricsPolling()
+        metricsPollTask = Task { [weak self] in
+            var misses = 0
+            while !Task.isCancelled, misses < 3 {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self else { return }
+                misses = await self.loadDeploymentUsage() ? 0 : misses + 1
             }
         }
     }
@@ -1677,23 +2073,36 @@ final class AppState {
                         continue
                     }
 
-                    try await self.client.watchPods(namespace: ns.name, resourceVersion: version) { event in
-                        // This hop is an unstructured Task, so it does not inherit
-                        // the watch's cancellation: events already in the callback
-                        // still ran after the watch was torn down, applying one
-                        // namespace's pod changes to whatever namespace had since
-                        // been opened. The namespace it was started for is the
-                        // only thing that makes it safe to apply.
-                        Task { @MainActor [weak self] in
-                            guard let self, self.selectedNamespace?.name == ns.name else { return }
-                            self.apply(event)
+                    do {
+                        try await self.client.watchPods(namespace: ns.name, resourceVersion: version) { event in
+                            // This hop is an unstructured Task, so it does not inherit
+                            // the watch's cancellation: events already in the callback
+                            // still ran after the watch was torn down, applying one
+                            // namespace's pod changes to whatever namespace had since
+                            // been opened. The namespace it was started for is the
+                            // only thing that makes it safe to apply.
+                            Task { @MainActor [weak self] in
+                                guard let self, self.selectedNamespace?.name == ns.name else { return }
+                                self.apply(event)
+                            }
                         }
+                    } catch K8sError.requestFailed(403, _) {
+                        // May list pods but not watch them: re-list instead.
+                        try? await Task.sleep(for: .seconds(10))
+                        continue
                     }
                     // A watch ends normally when the server's timeout elapses; loop
                     // around and start a fresh one.
                 } catch is K8sClient.WatchExpired {
                     // resourceVersion aged out — re-list immediately, no backoff.
                     continue
+                } catch K8sError.requestFailed(403, _) {
+                    // Asking again gets the same answer. A refresh, or opening
+                    // the screen again, starts over.
+                    guard !Task.isCancelled else { return }
+                    self.liveUpdatesInterrupted = false
+                    self.liveUpdatesRefused = true
+                    return
                 } catch {
                     if Task.isCancelled { return }
                     // Surface the gap rather than quietly showing stale rows.
@@ -1762,13 +2171,19 @@ final class AppState {
         metricsPollTask = nil
         podWatchTask?.cancel()
         podWatchTask = nil
+        // Said about the watch that just ended, not about the next screen.
+        liveUpdatesInterrupted = false
+        liveUpdatesRefused = false
     }
 
     // MARK: - Cluster Metrics
 
     func loadClusterMetrics() async {
+        guard !clusterMetricsRefused else { return }
+        let attempt = connectAttempt
         do {
             let m = try await client.getClusterMetrics()
+            guard attempt == connectAttempt else { return }
             // Guarded so an unchanged reading doesn't invalidate the status bar.
             if clusterCPUPercent != m.cpuPercent { clusterCPUPercent = m.cpuPercent }
             if clusterMemPercent != m.memPercent { clusterMemPercent = m.memPercent }
@@ -1781,6 +2196,8 @@ final class AppState {
             if clusterMemTotal != memTotal { clusterMemTotal = memTotal }
             lastUpdated = Date()
         } catch {
+            if attempt == connectAttempt, namespaceListRefused,
+               case K8sError.requestFailed(403, _) = error { clusterMetricsRefused = true }
             // Metrics-server is optional; its absence is not a connection problem
             // and must not be reported as one.
         }
@@ -1842,7 +2259,7 @@ final class AppState {
     /// Summed live CPU/memory across a deployment's pods; nil until metrics
     /// are known, so the UI can simply omit the chips.
     func aggregateMetrics(of dep: K8sDeployment) -> (cpu: String, mem: String)? {
-        let ms = pods(of: dep).compactMap { metrics(for: $0.name) }
+        let ms = pods(of: dep).compactMap { metrics(for: $0) }
         guard !ms.isEmpty else { return nil }
         let millis = ms.reduce(0) { $0 + $1.cpuMillis }
         let ki = ms.reduce(0) { $0 + $1.memoryKi }
@@ -2188,10 +2605,13 @@ final class AppState {
         if let ing = selectedIngress, let updated = ingresses.first(where: { $0.id == ing.id }) {
             selectedIngress = updated
         }
-        lastUpdated = Date()
     }
 
     func stageEdit(key: String, value: String) {
+        if secretData.contains(where: { $0.key == key && $0.isBinary }) {
+            showToast("\(key) is binary and can't be edited as text", isError: true)
+            return
+        }
         // Check if it's a new key
         if additions[key] != nil {
             additions[key] = value
@@ -2265,6 +2685,11 @@ final class AppState {
         guard let secret = selectedSecret else { return }
         let ns = secret.namespace
         guard hasChanges else { return }
+        // Without the values there is no version to check the write against.
+        guard secretIsLoaded else {
+            showToast("\(secret.name) hasn't loaded, so nothing was applied.", isError: true)
+            return
+        }
         saving = true
         defer { saving = false }
 
@@ -2419,6 +2844,7 @@ struct DisplayKV: Identifiable, Hashable {
     let value: String
     var originalValue: String?
     let status: Status
+    var isBinary = false
 
     enum Status { case none, modified, added, deleted }
 }

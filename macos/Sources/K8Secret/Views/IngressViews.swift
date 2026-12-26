@@ -10,7 +10,7 @@ struct IngressesListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "Ingresses",
-            subtitle: "\(state.ingresses.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .ingresses),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter ingresses…", text: $state.ingressSearch)
         List(state.filteredIngresses) { ing in
@@ -26,6 +26,9 @@ struct IngressesListView: View {
         .overlay {
             if state.isInitialLoad {
                 ProgressView()
+            } else if let reason = state.listFailure(for: .ingresses) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Ingresses",
+                          message: "In \(state.namespaceScopeName): \(reason).")
             } else if state.ingresses.isEmpty {
                 EmptyPane(icon: "globe", title: "No Ingresses",
                           message: state.allNamespaces ? "No ingresses in any namespace." : "No ingresses in this namespace.")

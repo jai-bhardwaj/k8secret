@@ -10,7 +10,7 @@ struct CronJobsListView: View {
         VStack(spacing: 0) {
         PaneHeader(
             title: "CronJobs",
-            subtitle: "\(state.cronJobs.count) \(state.allNamespaces ? "across all namespaces" : "in " + (state.selectedNamespace?.name ?? "—"))",
+            subtitle: state.listSubtitle(for: .cronjobs),
             changeScope: { state.namespaceMenuOpen = true })
         FilterField(prompt: "Filter cronjobs…", text: $state.cronJobSearch)
         List(state.filteredCronJobs) { cj in
@@ -26,6 +26,9 @@ struct CronJobsListView: View {
         .overlay {
             if state.isInitialLoad {
                 ProgressView()
+            } else if let reason = state.listFailure(for: .cronjobs) {
+                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read CronJobs",
+                          message: "In \(state.namespaceScopeName): \(reason).")
             } else if state.cronJobs.isEmpty {
                 EmptyPane(icon: "clock", title: "No CronJobs",
                           message: state.allNamespaces ? "No cronjobs in any namespace." : "No cronjobs in this namespace.")
@@ -180,7 +183,11 @@ struct CronJobDetailView: View {
             StatCard(label: "Schedule", value: cj.schedule, mono: true)
             StatCard(label: "Last run", value: cj.lastRun,
                      valueColor: cj.lastRunSucceeded ? nil : Theme.bad)
-            StatCard(label: "Next run", value: cj.suspended ? "—" : cj.nextRunLabel, mono: true)
+            // The zone is said when it is our assumption, not the cluster's word.
+            StatCard(label: "Next run", value: cj.nextRunLabel,
+                     suffix: cj.timeZone == nil && cj.nextRunLabel != "—" ? " UTC" : nil, mono: true)
+                .tip(cj.timeZone.map { "The schedule is in \($0) time" }
+                     ?? "The cron job names no time zone, so its schedule is read as UTC")
             StatCard(label: "Active now", value: "\(cj.active)")
             StatCard(label: "Age", value: cj.age)
         }

@@ -72,7 +72,7 @@ struct BulkImportSheet: View {
                 }
                 TextEditor(text: $input)
                     .font(.system(size: 12.5, design: .monospaced))
-                    .frame(minHeight: 160)
+                    .frame(height: 160)
                     .padding(4)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                     .scrollContentBackground(.hidden)
@@ -80,46 +80,17 @@ struct BulkImportSheet: View {
                     .onChange(of: format) { _, _ in parseInput() }
             }
 
-            // Parse error
-            if let error = parseError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Theme.bad)
-            }
+            // The preview keeps its room from the start: a sheet doesn't grow
+            // with its content, so an area that came with the first paste
+            // pushed the buttons out of the window.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: parsedPairs.isEmpty ? "PREVIEW" : "PREVIEW (\(parsedPairs.count) keys)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.text2)
 
-            // Preview
-            if !parsedPairs.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "PREVIEW (\(parsedPairs.count) keys)")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Theme.text2)
-
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(parsedPairs, id: \.0) { key, value in
-                                HStack {
-                                    Text(key)
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(accent)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                        .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
-                                    Text("=")
-                                        .foregroundStyle(Theme.text3)
-                                    Text(value.prefix(80) + (value.count > 80 ? "..." : ""))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 150)
+                ScrollView { preview.frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: 150)
                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
-                }
             }
 
             // Actions
@@ -139,6 +110,46 @@ struct BulkImportSheet: View {
         .padding(24)
         .frame(minWidth: 540, idealWidth: 640, maxWidth: 640)
         .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let error = parseError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.bad)
+                .padding(8)
+        } else if parsedPairs.isEmpty {
+            Text("The keys found in your data appear here.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.text3)
+                .padding(8)
+        } else {
+            LazyVStack(spacing: 2) {
+                ForEach(parsedPairs, id: \.0) { key, value in
+                    HStack {
+                        Text(key)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
+                        Text("=")
+                            .foregroundStyle(Theme.text3)
+                        // Covered like every value; what was pasted can be
+                        // read in the field above.
+                        Text(KVRow.mask(value))
+                            .accessibilityLabel("Value hidden for \(key)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
     }
 
     private func parseInput() {
@@ -166,18 +177,66 @@ struct BulkImportSheet: View {
     }
 
     private func parseJSON(_ text: String) -> [(String, String)] {
-        guard let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            parseError = "Invalid JSON — expected { \"key\": \"value\" }"
+        do {
+            return try JSONImport.parse(text)
+        } catch {
+            parseError = error.localizedDescription
             return []
         }
-        return json.sorted(by: { $0.key < $1.key }).map { key, val in
-            let strVal: String
-            if let s = val as? String { strVal = s }
-            else if let n = val as? NSNumber { strVal = "\(n)" }
-            else { strVal = "\(val)" }
-            return (key, strVal)
+    }
+}
+
+/// Reads a flat JSON object as key/value text, or says which key it can't.
+enum JSONImport {
+    enum Failure: LocalizedError, Equatable {
+        case notAnObject
+        case unsupported(key: String, kind: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .notAnObject:
+                return "Invalid JSON — expected { \"key\": \"value\" }"
+            case .unsupported(let key, let kind):
+                return "\"\(key)\" is \(kind). Only text, numbers, true and false can be imported."
+            }
         }
+    }
+
+    static func parse(_ text: String) throws -> [(String, String)] {
+        // Checked as written first, then read with its numbers quoted, so that
+        // 1.10 or a 20-digit id arrives as typed and not as a rounded number.
+        guard (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any],
+              let json = try? JSONSerialization.jsonObject(with: Data(quotingNumbers(text).utf8)) as? [String: Any]
+        else { throw Failure.notAnObject }
+
+        return try json.sorted(by: { $0.key < $1.key }).map { key, value in
+            switch value {
+            case let string as String: return (key, string)
+            case let bool as Bool: return (key, bool ? "true" : "false")
+            case is NSNull: throw Failure.unsupported(key: key, kind: "null")
+            case is [Any]: throw Failure.unsupported(key: key, kind: "a list")
+            default: throw Failure.unsupported(key: key, kind: "a nested object")
+            }
+        }
+    }
+
+    /// Valid JSON with every number outside a string put in quotes.
+    private static func quotingNumbers(_ json: String) -> String {
+        var out = String.UnicodeScalarView()
+        var inString = false, escaped = false, inNumber = false
+        for c in json.unicodeScalars {
+            if inString {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+            } else if inNumber {
+                if !"0123456789+-.eE".unicodeScalars.contains(c) { out.append("\""); inNumber = false }
+            } else if c == "\"" {
+                inString = true
+            } else if "-0123456789".unicodeScalars.contains(c) {
+                out.append("\""); inNumber = true
+            }
+            out.append(c)
+        }
+        return String(out)
     }
 }
 

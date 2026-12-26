@@ -36,8 +36,15 @@ final class RolloutSelectionTests: XCTestCase {
     private func otherDeployment() -> K8sDeployment { deployment(named: "other") }
 
     private func connectedState() async throws -> AppState {
-        let s = AppState()
+        // By name: without one, the window opens the cluster remembered in the
+        // test runner's own preferences, which need not exist here.
+        let s = AppState(initialContext: try KubeConfig.load().currentContext)
         await s.connect()
+        guard s.connectionState == .connected else {
+            XCTFail("not connected: \(s.connectionState)")
+            throw K8sError.noContext
+        }
+        s.allNamespaces = false      // the scope when the context names no namespace
         s.selectedNamespace = K8sNamespace(id: "payments", name: "payments", status: "Active")
         return s
     }

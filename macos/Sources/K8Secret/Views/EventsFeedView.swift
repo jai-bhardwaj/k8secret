@@ -16,7 +16,7 @@ struct EventsFeedView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Events").font(.title3.weight(.bold))
-                    Text("\(state.context) · all namespaces · newest first")
+                    Text("\(state.context) · \(state.namespaceListRefused ? state.namespaceScopeName : "all namespaces") · newest first")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.text3)
                 }
@@ -32,6 +32,12 @@ struct EventsFeedView: View {
 
             if state.loadingClusterEvents && state.clusterEvents.isEmpty {
                 Spacer(); ProgressView().frame(maxWidth: .infinity); Spacer()
+            } else if let reason = state.clusterEventsError {
+                ContentUnavailableView {
+                    Label("Couldn't read events", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("In \(state.namespaceScopeName): \(reason).")
+                }
             } else if shown.isEmpty {
                 ContentUnavailableView {
                     Label(warningsOnly ? "No warnings" : "No events",

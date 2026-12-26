@@ -233,6 +233,9 @@ struct VNextSidebar: View {
     var autoCollapsed = false
     /// The launch mark lands here: the Overview row's icon is the same view.
     var markLanded = false
+    /// Wide enough for the longest name beside a three-digit count.
+    static let expandedWidth: CGFloat = 216
+    static let expandedInset: CGFloat = 10
     @State private var flyout = false
     @State private var hoverGen = 0
     /// The collapsed-rail chip under the pointer, and where it sits, so its
@@ -245,9 +248,9 @@ struct VNextSidebar: View {
         ZStack(alignment: .topLeading) {
             // Layout slot: reserves rail width only.
             railContent(collapsed: collapsed)
-                .frame(width: collapsed ? 56 : 208)
+                .frame(width: collapsed ? 56 : Self.expandedWidth)
         }
-        .frame(width: collapsed ? 56 : 208)
+        .frame(width: collapsed ? 56 : Self.expandedWidth)
         .background(alignment: .leading) { zoneWash }
         .overlay(alignment: .trailing) { hairline }
         .overlay(alignment: .topLeading) {
@@ -399,7 +402,7 @@ struct VNextSidebar: View {
                         }
                     }
                 }
-                .padding(.horizontal, collapsed ? 0 : 10)
+                .padding(.horizontal, collapsed ? 0 : Self.expandedInset)
                 .padding(.top, collapsed ? 14 : 6)
                 // Room to scroll clear of the port-forwards foot. Without it the
                 // last item — Events — is bisected by the foot's hairline and
@@ -498,6 +501,7 @@ struct ExpandedNavRow: View {
                         .monospacedDigit()
                         .foregroundStyle(isSelected ? Theme.text : Theme.text3)
                         .fixedSize()
+                        .padding(.leading, -8)   // the name needs the room more
                 }
             }
             .padding(.horizontal, 12)

@@ -70,18 +70,23 @@ struct StatusBarView: View {
             .tip("Switch cluster (⌃⌘K)")
             .font(.system(size: 11))
 
-            statusDivider
+            if state.connectionState == .connected {
+                statusDivider
 
-            Text(state.liveUpdatesInterrupted ? "Live updates reconnecting…" : "Live updates")
-                .font(.system(size: 11))
-                .foregroundStyle(state.liveUpdatesInterrupted ? Theme.warn : Theme.text2)
+                Text(state.liveUpdatesProblem ?? "Live updates")
+                    .font(.system(size: 11))
+                    .foregroundStyle(state.liveUpdatesProblem != nil ? Theme.warn : Theme.text2)
+            }
 
             if full, let updated = state.lastUpdated {
                 statusDivider
-                Text("refreshed \(formatAge(updated)) ago")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.text3)
-                    .monospacedDigit()
+                // Its own clock: nothing else redraws the bar while a list rests.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text("refreshed \(formatAge(updated)) ago")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.text3)
+                        .monospacedDigit()
+                }
             }
 
             if full, !state.k8sVersion.isEmpty {
