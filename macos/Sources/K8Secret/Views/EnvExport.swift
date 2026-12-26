@@ -168,10 +168,7 @@ struct EnvExportSheet: View {
         panel.isExtensionHidden = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            // 0600: a plaintext env file should at least not be group-readable.
-            try rendered.write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try OwnerOnlyFile.write(rendered, to: url)
             dismiss()
             state.showToast("Saved \(url.lastPathComponent) — plaintext on disk outlives the app's protections")
         } catch {

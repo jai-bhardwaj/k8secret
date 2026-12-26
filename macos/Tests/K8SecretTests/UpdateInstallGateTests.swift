@@ -23,19 +23,12 @@ final class UpdateInstallGateTests: XCTestCase {
 
     // MARK: - What is allowed
 
-    func testAllowsAProperlySignedRelease() {
+    func testAllowsAReleaseOfThisProject() {
         guard case .allowed(let url, let digest) = UpdateChecker.decide(release()) else {
             return XCTFail("a well-formed release should be installable")
         }
         XCTAssertEqual(url.host, "github.com")
         XCTAssertEqual(digest, validDigest)
-    }
-
-    func testAllowsTheRedirectHostGitHubUsesForAssets() {
-        let r = release(url: "https://objects.githubusercontent.com/foo/K8Secret.dmg")
-        guard case .allowed = UpdateChecker.decide(r) else {
-            return XCTFail("GitHub's asset redirect host must be accepted")
-        }
     }
 
     func testDigestComparisonIsCaseInsensitive() {
@@ -66,6 +59,30 @@ final class UpdateInstallGateTests: XCTestCase {
     func testRefusesALookalikeHost() {
         // Substring matching would accept this; membership does not.
         assertRefused(release(url: "https://github.com.evil.example.com/a.dmg"), because: "trusted HTTPS")
+    }
+
+    func testRefusesOtherProjectsAndTricksToReachThem() {
+        let ours = "https://github.com/jai-bhardwaj/k8secret/releases/download"
+        for url in [
+            "https://github.com/someone-else/k8secret/releases/download/v9/K8Secret.dmg",
+            "https://github.com/jai-bhardwaj/other/releases/download/v9/K8Secret.dmg",
+            "https://github.com/jai-bhardwaj/k8secret-evil/releases/download/v9/K8Secret.dmg",
+            "https://objects.githubusercontent.com/foo/K8Secret.dmg",
+            "\(ours)/../../../../someone/evil/releases/download/v9/K8Secret.dmg",
+            "\(ours)/../K8Secret.dmg",
+            "\(ours)/%2e%2e/K8Secret.dmg",
+            "\(ours)/v9%2F..%2F..%2Fevil/K8Secret.dmg",
+            "\(ours)//K8Secret.dmg",
+            "\(ours)/v9/K8Secret.dmg?x=1",
+            "\(ours)/v9/K8Secret.dmg#x",
+            "\(ours)/v9/K8Secret.zip",
+            "\(ours)/v9/extra/K8Secret.dmg",
+            "https://user:pw@github.com/jai-bhardwaj/k8secret/releases/download/v9/K8Secret.dmg",
+            "https://github.com:8443/jai-bhardwaj/k8secret/releases/download/v9/K8Secret.dmg",
+            "https://github.com/jai-bhardwaj/k8secret/raw/main/K8Secret.dmg",
+        ] {
+            assertRefused(release(url: url), because: "trusted HTTPS")
+        }
     }
 
     func testRefusesAFileURL() {

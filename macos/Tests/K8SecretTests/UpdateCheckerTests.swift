@@ -93,14 +93,13 @@ final class UpdateCheckerTests: XCTestCase {
         )
     }
 
-    func testShippedManifestURLIsOnATrustedHost() throws {
+    func testShippedManifestURLIsAReleaseOfThisProject() throws {
         let release = try JSONDecoder().decode(
             AppRelease.self,
             from: try Data(contentsOf: Self.shippedManifestURL)
         )
         let url = try XCTUnwrap(URL(string: release.url))
 
-        XCTAssertEqual(url.scheme, "https")
-        XCTAssertTrue(AppConstants.releaseDownloadHosts.contains(try XCTUnwrap(url.host)))
+        XCTAssertTrue(UpdateChecker.isOurRelease(url))
     }
 }

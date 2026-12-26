@@ -30,7 +30,7 @@ CPU and memory per pod with the ratio against its requests, restart counts, plac
 
 ### Secrets — covered until you ask
 
-Opaque secrets decode into plain key/value pairs, **masked by default** and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers skip it, Universal Clipboard doesn't sync it — and clears it after 45 seconds.
+Opaque secrets decode into plain key/value pairs, **masked by default** and revealed one at a time, so opening a namespace on a shared screen doesn't expose everything in it. Copying a value marks the clipboard item concealed — clipboard managers that respect the mark skip it — and clears it after 45 seconds.
 
 Edits are staged and applied as a **single atomic merge-patch**, conditional on the `resourceVersion` the secret was read at: either every change lands or none does, and if someone else edited it meanwhile you get a conflict instead of silently clobbering their work. Bulk import from `.env` or JSON, and export the same way.
 
@@ -38,7 +38,7 @@ Edits are staged and applied as a **single atomic merge-patch**, conditional on 
 
 ### YAML — the live manifest, a tab away
 
-Every resource shows what the API server actually returns, with `managedFields` dropped the way kubectl drops it. Secret values stay redacted here: base64 is not encryption, and opening a tab is not asking to see them.
+Every resource shows what the API server actually returns, with `managedFields` dropped the way kubectl drops it. Secret values are hidden here, with one known gap (see [Known faults](#known-faults)): base64 is not encryption, and opening a tab is not asking to see them.
 
 ![YAML](docs/screenshots/yaml.png)
 
@@ -70,7 +70,7 @@ And it opens like an app: the mark assembles, then flies into the rail it become
 
 ## Install
 
-One-liner (downloads the latest signed `.dmg`, copies `K8Secret.app` to `/Applications`):
+One-liner (downloads the latest `.dmg`, checks it, copies `K8Secret.app` to `/Applications`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/install.sh | bash
@@ -84,7 +84,7 @@ brew install --cask jai-bhardwaj/tap/k8secret
 
 Or grab the `.dmg` manually from the [latest GitHub release](https://github.com/jai-bhardwaj/k8secret/releases/latest), or look up the version + URL via the [release manifest](https://raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/latest.json).
 
-The installer verifies the DMG's **SHA-256 against the signed release manifest** before mounting it, and refuses to install on a mismatch. If you download manually, check it yourself:
+The installer verifies the DMG's **SHA-256 against the release manifest** before mounting it, and refuses to install on a mismatch. If you download manually, check it yourself:
 
 ```bash
 shasum -a 256 K8Secret-*.dmg
@@ -115,9 +115,9 @@ If that tradeoff isn't acceptable for your environment, build from source.
 
 - macOS **14 (Sonoma) or later** — uses SwiftUI's `@Observable` and Swift concurrency
 - A working `~/.kube/config` with at least one context
-- `kubectl` in your `PATH` if you want port-forwarding (K8Secret looks at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl`, then falls back to `kubectl` on `PATH`)
+- `kubectl` if you want port-forwarding (K8Secret looks only at `/usr/local/bin/kubectl`, `/opt/homebrew/bin/kubectl` and `/usr/bin/kubectl`; it does not search the rest of your `PATH`)
 
-K8Secret reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
+K8Secret reads kubeconfig directly — token auth, client certificates, and `exec` credential plugins (e.g. AWS IAM Authenticator, `gke-gcloud-auth-plugin`) all work. `KUBECONFIG` is honoured, including a colon-separated list, which is merged the way kubectl merges it — but only if it is set for the app itself. A `KUBECONFIG` set in your shell profile is not seen when you open K8Secret from the Dock, Finder or Spotlight; it then reads `~/.kube/config`. To use yours, start the app from Terminal: `KUBECONFIG=/path/to/config /Applications/K8Secret.app/Contents/MacOS/k8secret`. Certificates and keys are read whether they're inline (`-data`) or file paths, and EC keys are supported as well as RSA — which covers what k3s, colima, kind and kubeadm write.
 
 Client-certificate clusters need a keychain, because macOS will only present a certificate from a keychain-resident key. K8Secret never touches your login keychain: it creates a throwaway keychain in the temp directory, with a random name and password, that is never added to your keychain search list and is deleted when the app quits. **You are never asked for a keychain password.**
 
@@ -148,7 +148,7 @@ K8Secret checks `latest.json` on launch and shows an in-app banner when a new ve
 
 Before anything is mounted or installed, the updater:
 
-1. requires the download URL to be **HTTPS on a known GitHub release host** (the manifest is remote data, so its `url` is treated as untrusted input),
+1. requires the download URL to be **HTTPS and a release file of this project** on github.com, `jai-bhardwaj/k8secret` (the manifest is remote data, so its `url` is treated as untrusted input),
 2. requires the manifest to publish a **SHA-256**, and refuses the update if it's missing,
 3. **verifies the downloaded DMG against that digest** and aborts on any mismatch.
 
@@ -195,16 +195,32 @@ K8Secret runs entirely on your machine. The only outbound network calls are:
 2. **`raw.githubusercontent.com`** — to check for app updates (one small JSON fetch on launch)
 3. **`github.com`** — to download new versions when one is available
 
-No telemetry, no analytics, no crash reporting. Secrets never leave your laptop.
+No telemetry, no analytics, no crash reporting. Secrets go nowhere but to and from your own clusters.
+
+What your clusters answer is **not saved to disk** — from 0.7.2 on. Version 0.7.1 and older saved it unencrypted: secrets and login tokens in `~/Library/Caches/com.sujalsharma.k8secret`, and any cookies in `~/Library/HTTPStorages`. 0.7.2 deletes both every time it starts. If you no longer use the app, delete them yourself:
+
+```bash
+rm -rf ~/Library/Caches/com.sujalsharma.k8secret \
+       ~/Library/HTTPStorages/com.sujalsharma.k8secret \
+       ~/Library/HTTPStorages/com.sujalsharma.k8secret.binarycookies
+```
+
+A `.env` file you export is plain text on disk, readable by your user account only.
 
 ## Security
 
 - **TLS is verified, and fails closed.** The API server's certificate is evaluated against the CA in your kubeconfig, with hostname verification on. If the chain doesn't validate, the connection is refused rather than downgraded. The only way to skip verification is to set `insecure-skip-tls-verify: true` on that cluster yourself.
-- **App Transport Security is on.** Plaintext HTTP is permitted only for local networking, so `kubectl proxy` and local clusters still work.
+- **Plain HTTP works on this Mac only.** `http://localhost` and `127.0.0.1` are allowed, so `kubectl proxy` still works. For any other `http://` server the app refuses to connect, and it does not follow a redirect to one. The app does this check itself: Apple's App Transport Security is off, because it rejects the long-lived certificates many clusters use.
 - **Client keys stay private.** When a kubeconfig uses client-certificate auth, the key is staged in a `0700` directory with `0600` files and a single-use passphrase passed via the environment, never via `argv`.
 - **Credential plugins are cached.** `exec` credentials (EKS, GKE, AKS) are reused until just before they expire instead of being re-fetched on every request.
 
-Known gaps, tracked and not yet closed: the app is **not notarized**, and secret values are held in memory as ordinary Swift strings (so they can reach swap). See the audit notes in the repo for the full list.
+### Known faults
+
+- **Secrets with a binary value** (a keystore, for example): do not edit, export or import them with K8Secret. It writes a text such as `<binary — 128 bytes>` in place of the real data.
+- **The YAML tab marked "Values redacted"** can still show a secret's values, inside the `kubectl.kubernetes.io/last-applied-configuration` annotation that `kubectl apply` adds.
+- A copied value can reach your other Apple devices through Universal Clipboard.
+- The app is ad-hoc signed and **not notarized**, and the release manifest is not signed: the checksum protects against a damaged or swapped download, not against someone who can change this repo.
+- Secret values are held in memory as ordinary Swift strings, so they can reach swap.
 
 ---
 

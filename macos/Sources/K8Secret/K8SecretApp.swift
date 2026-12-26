@@ -37,6 +37,12 @@ struct K8SecretApp: App {
     }
 
     init() {
+        // First, before anything can open a connection.
+        PrivateNetworking.turnOffSharedDiskCache()
+        PrivateNetworking.removeStoredData(
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            library: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0])
+
         SettingsView.apply(
             appearanceOverride: UserDefaults.standard.string(forKey: "appearanceOverride") ?? "system")
         Self.disableTextSubstitutions()

@@ -15,6 +15,7 @@ final class TLSIntegrationTests: XCTestCase {
     private var lab: URL!
     private var port: String!
     private var tempDir: URL!
+    private let kubeconfigBefore = ProcessInfo.processInfo.environment["KUBECONFIG"]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -34,7 +35,7 @@ final class TLSIntegrationTests: XCTestCase {
         // setUp may have thrown XCTSkip before tempDir was assigned, and these are
         // implicitly-unwrapped, so teardown has to tolerate the skipped case.
         if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
-        unsetenv("KUBECONFIG")
+        if let kubeconfigBefore { setenv("KUBECONFIG", kubeconfigBefore, 1) } else { unsetenv("KUBECONFIG") }
         try super.tearDownWithError()
     }
 

@@ -633,6 +633,13 @@ actor K8sClient {
         guard let cluster = cfg.activeCluster() else { throw K8sError.noCluster }
         guard cfg.activeUser() != nil else { throw K8sError.noUser }
 
+        if let url = URL(string: cluster.server), !PlaintextRule.allows(url) {
+            // Drop the last cluster's session too: `config` already names this one.
+            session?.invalidateAndCancel()
+            session = nil
+            throw PlaintextRule.refusal(host: url.host ?? cluster.server)
+        }
+
         // Credentials are per-user; never carry one context's token into another.
         cachedExecToken = nil
         execRefreshTask = nil
@@ -1926,7 +1933,8 @@ actor K8sClient {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
 
-        let (bytes, response) = try await session.bytes(for: req)
+        let (bytes, response) = try await session.bytes(
+            for: req, delegate: session.delegate as? URLSessionTaskDelegate)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             // 410 Gone means our resourceVersion aged out of the server's history
             // window — expected on a busy cluster, and recoverable by re-listing.
@@ -2005,7 +2013,8 @@ actor K8sClient {
             req.setValue(basic, forHTTPHeaderField: "Authorization")
         }
 
-        let (bytes, response) = try await session.bytes(for: req)
+        let (bytes, response) = try await session.bytes(
+            for: req, delegate: session.delegate as? URLSessionTaskDelegate)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw K8sError.requestFailed(http.statusCode, "Log stream failed")
         }
@@ -2211,7 +2220,7 @@ actor K8sClient {
             insecure: cluster.insecureSkipTLSVerify
         )
 
-        let sessionConfig = URLSessionConfiguration.default
+        let sessionConfig = PrivateNetworking.configuration()
         // timeoutIntervalForRequest is the gap allowed *between* packets, not the
         // total call duration — at 300s a pod that simply didn't log for five
         // minutes had its follow stream dropped with no reconnect.
@@ -2406,6 +2415,16 @@ final class K8sTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate
                             : "took \(String(format: "%.3f", finished!.timeIntervalSince(start)))s"))
             }
         }
+    }
+
+    /// Don't follow a redirect from an encrypted server to an unencrypted one.
+    /// The caller then sees the redirect itself, as a failed request.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        let allowed = request.url.map(PlaintextRule.allows) ?? false
+        completionHandler(allowed ? request : nil)
     }
 
     /// The task-level challenge. This is where client certificates arrive.
