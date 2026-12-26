@@ -72,7 +72,7 @@ struct BulkImportSheet: View {
                 }
                 TextEditor(text: $input)
                     .font(.system(size: 12.5, design: .monospaced))
-                    .frame(minHeight: 160)
+                    .frame(height: 160)
                     .padding(4)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                     .scrollContentBackground(.hidden)
@@ -80,49 +80,17 @@ struct BulkImportSheet: View {
                     .onChange(of: format) { _, _ in parseInput() }
             }
 
-            // Parse error
-            if let error = parseError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Theme.bad)
-            }
+            // The preview keeps its room from the start: a sheet doesn't grow
+            // with its content, so an area that came with the first paste
+            // pushed the buttons out of the window.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: parsedPairs.isEmpty ? "PREVIEW" : "PREVIEW (\(parsedPairs.count) keys)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.text2)
 
-            // Preview
-            if !parsedPairs.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "PREVIEW (\(parsedPairs.count) keys)")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Theme.text2)
-
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(parsedPairs, id: \.0) { key, value in
-                                HStack {
-                                    Text(key)
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(accent)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                        .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
-                                    Text("=")
-                                        .foregroundStyle(Theme.text3)
-                                    // Covered like every value; what was
-                                    // pasted can be read in the field above.
-                                    Text(KVRow.mask(value))
-                                        .accessibilityLabel("Value hidden for \(key)")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 150)
+                ScrollView { preview.frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: 150)
                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
-                }
             }
 
             // Actions
@@ -142,6 +110,46 @@ struct BulkImportSheet: View {
         .padding(24)
         .frame(minWidth: 540, idealWidth: 640, maxWidth: 640)
         .background(Theme.CanvasBackground(tint: state.clusterTint, hero: false))
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let error = parseError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.bad)
+                .padding(8)
+        } else if parsedPairs.isEmpty {
+            Text("The keys found in your data appear here.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.text3)
+                .padding(8)
+        } else {
+            LazyVStack(spacing: 2) {
+                ForEach(parsedPairs, id: \.0) { key, value in
+                    HStack {
+                        Text(key)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
+                        Text("=")
+                            .foregroundStyle(Theme.text3)
+                        // Covered like every value; what was pasted can be
+                        // read in the field above.
+                        Text(KVRow.mask(value))
+                            .accessibilityLabel("Value hidden for \(key)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
     }
 
     private func parseInput() {
