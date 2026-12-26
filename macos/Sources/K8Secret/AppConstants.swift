@@ -1,7 +1,7 @@
 import Foundation
 
 enum AppConstants {
-    static let version = "0.7.3"
+    static let version = "0.7.4"
 
     /// The name people see, in one place. The app reads it here, and publish.sh
     /// reads this line for the bundle, disk image, release, manifest and cask.

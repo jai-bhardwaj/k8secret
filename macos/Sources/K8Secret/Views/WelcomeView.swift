@@ -13,19 +13,18 @@ enum Welcome {
     static let tourKey = "welcome.completedTour"   // legacy flag, read-only
 
     /// What this build should announce after an update.
+    /// The rename stays last for now: who skipped 0.7.3 reads it here first.
     static let highlights: [(String, String)] = [
+        ("Port-forwards work from the Dock",
+         "kubectl now looks for your login helper in the same folders as the app. If a port-forward fails, you see kubectl's own words."),
+        ("Clusters behind a proxy",
+         "proxy-url and tls-server-name in your kubeconfig are used. If the proxy fails, the app does not go around it. A setting it can't use is named in the error."),
+        ("Crashing is called crashing",
+         "Deployments whose pods keep crashing say so, instead of \"Rolling\" at 0 percent. Logs open at the newest line."),
+        ("Smaller repairs",
+         "A list that could not be read has a Try Again button. Memory reads the same on Deployments and Pods. The Overview shows the pods that use the most CPU, where the cluster measures it."),
         ("K8Secret is now called \(AppConstants.appName)",
          "It is the same app, from the same person, and your settings are kept. A copy that updated itself is still called K8Secret.app in Applications; that is fine."),
-        ("Limited logins work",
-         "An account that may use only one namespace can now connect. A list you may not read says so, instead of looking empty."),
-        ("Binary secret values are safe",
-         "They can't be edited or overwritten by accident, and an export leaves them out and says so. Before, saving such a secret could replace the real data."),
-        ("Secrets stay covered, and on this Mac",
-         "Values are covered completely; before, the first and last four characters of longer ones stayed visible. The YAML tab also hides values in the note that kubectl apply leaves behind. A value copied with the button does not reach your other Apple devices. Since 0.7.2, nothing your clusters answer is saved to disk."),
-        ("Switching clusters stops what was under way",
-         "Nothing you started in one cluster is repeated in the next one."),
-        ("A more careful YAML editor",
-         "It names the keys an Apply will delete, and refuses text it can't read. Long error messages can be read to the end."),
     ]
 
     static var needsFirstRun: Bool {

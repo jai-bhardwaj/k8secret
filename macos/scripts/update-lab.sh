@@ -2,7 +2,7 @@
 # Prove that older versions update to this checkout, and end with one app.
 #
 #   ./macos/scripts/update-lab.sh <version to pretend> <old source>...
-#   ./macos/scripts/update-lab.sh 0.7.3 /tmp/src-0.7.1 /tmp/src-0.7.2
+#   ./macos/scripts/update-lab.sh 0.7.4 /tmp/src-0.7.1 /tmp/src-0.7.2 /tmp/src-0.7.3
 #
 # An old source is a folder holding that version's macos/, for example from
 #   git archive v0.7.1 macos | tar -x -C /tmp/src-0.7.1
@@ -131,23 +131,34 @@ echo "Building $NEW_NAME $NEW_VERSION..."
 build "$ROOT" "$NEW_VERSION" "$LAB/new"
 NEW_APP="$LAB/new/$NEW_NAME.app"
 
+# The name of the app before 0.7.3. A copy that updated itself since keeps it as
+# its file name, so newer versions are tried under both.
+OLD_NAME=K8Secret
 OLD_APPS=()
+LAST_BEFORE_RENAME=""
 for OLD in "$@"; do
     V="$(version_of "$OLD")"
     echo "Building the old $V..."
     build "$OLD" "" "$LAB/old-$V"
     OLD_APPS+=("$LAB/old-$V/$(name_of "$OLD").app")
+    if [[ "$(name_of "$OLD")" == "$OLD_NAME" ]]; then
+        LAST_BEFORE_RENAME="$LAB/old-$V/$OLD_NAME.app"
+    else
+        mkdir "$LAB/old-$V-renamed"
+        cp -R "$LAB/old-$V/$(name_of "$OLD").app" "$LAB/old-$V-renamed/$OLD_NAME.app"
+        OLD_APPS+=("$LAB/old-$V-renamed/$OLD_NAME.app")
+    fi
 done
 
 for ROUND in $(seq "${ROUNDS:-1}"); do for OLD_APP in "${OLD_APPS[@]}"; do
     V="$(plist "$OLD_APP" CFBundleShortVersionString)"
-    echo "$V updates itself (round $ROUND):"
+    FILE="$(basename "$OLD_APP")"
+    echo "$V in $FILE updates itself (round $ROUND):"
     serve "$NEW_APP" yes
-    HOMEDIR="$LAB/Applications-$V"
+    HOMEDIR="$LAB/Applications-$(basename "$(dirname "$OLD_APP")")"
     rm -rf "$HOMEDIR"
     mkdir "$HOMEDIR"
     cp -R "$OLD_APP" "$HOMEDIR/"
-    FILE="$(basename "$OLD_APP")"
     defaults write "$ID" K8Secret.lastContext "kept-from-$V"
     rm -f "$LAB/app.log" "$LAB/requests.log"
     open -g "$HOMEDIR/$FILE"
@@ -165,8 +176,9 @@ for ROUND in $(seq "${ROUNDS:-1}"); do for OLD_APP in "${OLD_APPS[@]}"; do
     check "it started again with the old settings" grep -q "^$NEW_VERSION started name=$NEW_NAME file=$FILE setting=kept-from-$V" "$LAB/app.log"
     check "it runs, and sees no further update" grep -q "^$NEW_VERSION up-to-date windows=[1-9]" "$LAB/app.log"
     check "About shows the trademark notice" grep -q "^$NEW_VERSION about .*registered trademark of The Linux Foundation.*$NEW_NAME is an independent product" "$LAB/app.log"
-    # 0.7.1 and 0.7.2 ask under the old name and must be forwarded; the new one must not depend on it.
-    check "$V asked the old address" is "$(sed -n 1p "$LAB/requests.log")" "/raw.githubusercontent.com/jai-bhardwaj/k8secret/main/release/latest.json"
+    # Versions before 0.7.3 ask under the old name and must be forwarded; newer ones must not depend on it.
+    PROJECT="$(plist "$OLD_APP" CFBundleName | tr '[:upper:]' '[:lower:]')"
+    check "$V asked the address of its time, $PROJECT" is "$(sed -n 1p "$LAB/requests.log")" "/raw.githubusercontent.com/jai-bhardwaj/$PROJECT/main/release/latest.json"
     check "its download was forwarded twice" is "$(grep '\.dmg' "$LAB/requests.log" | cut -d/ -f2-4 | tr '\n' ' ')" \
         "github.com/jai-bhardwaj/k8secret github.com/jai-bhardwaj/lanternhex release-assets.githubusercontent.com/v$NEW_VERSION/$NEW_NAME-$NEW_VERSION.dmg "
     check "$NEW_VERSION asks the new address" is "$(tail -1 "$LAB/requests.log")" "/raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/latest.json"
@@ -194,13 +206,13 @@ serve "$NEW_APP" yes
 check "installs on a clean Mac" install_into "$D"
 check "one app, $NEW_NAME.app" is "$(apps "$D")" "$NEW_NAME.app "
 for OLD_APP in "${OLD_APPS[@]}"; do
-    V="$(plist "$OLD_APP" CFBundleShortVersionString)"
+    V="$(basename "$(dirname "$OLD_APP")")"; V="${V#old-}"
     D="$LAB/i-over-$V"; mkdir "$D"
     cp -R "$OLD_APP" "$D/"
     check "installs over $V" install_into "$D"
     check "one app, $NEW_NAME.app" is "$(apps "$D")" "$NEW_NAME.app "
     D="$LAB/i-again-$V"; mkdir "$D"
-    cp -R "$LAB/Applications-$V/." "$D/"
+    cp -R "$LAB/Applications-old-$V/." "$D/"
     check "installs over a $V that updated itself" install_into "$D"
     check "one app, $NEW_NAME.app" is "$(apps "$D")" "$NEW_NAME.app "
 done
@@ -208,11 +220,11 @@ D="$LAB/i-foreign"; mkdir -p "$D/K8Secret.app/Contents"
 printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.other</string></dict></plist>' > "$D/K8Secret.app/Contents/Info.plist"
 check "installs beside somebody else's K8Secret.app" install_into "$D"
 check "and leaves that one alone" is "$(apps "$D")" "K8Secret.app $NEW_NAME.app "
-if [[ ${#OLD_APPS[@]} -gt 0 ]]; then
+if [[ -n "$LAST_BEFORE_RENAME" ]]; then
     D="$LAB/i-before"; mkdir "$D"
-    serve "${OLD_APPS[${#OLD_APPS[@]} - 1]}" no
-    check "before release day, still installs the old release" install_into "$D"
-    check "one app, K8Secret.app" is "$(apps "$D")" "K8Secret.app "
+    serve "$LAST_BEFORE_RENAME" no
+    check "a release that names no app is still installed" install_into "$D"
+    check "one app, $OLD_NAME.app" is "$(apps "$D")" "$OLD_NAME.app "
 fi
 
 echo

@@ -217,3 +217,16 @@ final class SmallFaults074Tests: FakeClusterTestCase {
         XCTAssertNotNil(URL(string: AppConstants.kitURL))
     }
 }
+
+/// The version is written by hand in three places beside the code.
+final class VersionNamedEverywhereTests: XCTestCase {
+    func testTheVersionIsTheSameEverywhere() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
+        XCTAssertTrue(readme.contains("s/__VERSION__/\(AppConstants.version)/g"), "README, building from source")
+        let notes = try String(contentsOf: root.appendingPathComponent("release/notes/\(AppConstants.version).md"), encoding: .utf8)
+        XCTAssertTrue(notes.contains(AppConstants.version))
+        XCTAssertFalse(notes.contains("—"), "plain punctuation, as in the earlier notes")
+    }
+}
