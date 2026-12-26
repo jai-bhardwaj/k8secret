@@ -68,8 +68,7 @@ struct DeploymentsListView: View {
         .vnextKeyboardSelection(items: state.filteredDeployments, selection: $state.selectedDeployment)
         .overlay {
             if let reason = state.listFailure(for: .deployments) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read Deployments",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .deployments, reason: reason)
             } else if state.deployments.isEmpty {
                 // An empty namespace is a dead end unless it says where to go
                 // next. A fresh install lands on `default`, which on most
@@ -152,7 +151,7 @@ struct DeploymentRow: View {
         // bottom edge. As a third line it made a rolling row taller than the
         // rest, and the list jumped when a rollout began or finished.
         .overlay(alignment: .bottom) {
-            if deployment.status == .updating, deployment.replicas > 0 {
+            if state.status(of: deployment) == .updating, deployment.replicas > 0 {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.inset)
@@ -171,11 +170,12 @@ struct DeploymentRow: View {
 
     @ViewBuilder
     private var statusPill: some View {
-        switch deployment.status {
+        switch state.status(of: deployment) {
         case .running: StatusPill(text: "Running", color: Theme.ok)
         case .updating: StatusPill(text: "Rolling", color: accent, pulses: true)
         case .failed: StatusPill(text: "Failed", color: Theme.bad)
         case .scaled: StatusPill(text: "Stopped", color: Theme.warn)
+        case .crashLooping: StatusPill(text: "CrashLoop", color: Theme.bad)
         case .degraded: StatusPill(text: "Degraded", color: Theme.bad)
         }
     }

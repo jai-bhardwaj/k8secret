@@ -110,6 +110,15 @@ final class PortForwardFromDockTests: XCTestCase {
         }
     }
 
+    /// The same without luck in it: nothing has read the pipe when kubectl ends.
+    func testWhatIsStillInThePipeIsRead() throws {
+        let pipe = Pipe()
+        let text = PipeText(pipe)
+        try pipe.fileHandleForWriting.write(contentsOf: Data("error: the reason".utf8))
+        text.finish()
+        XCTAssertEqual(text.text, "error: the reason")
+    }
+
     func testAReasonInSeveralPiecesIsShownWhole() async throws {
         try useKubectl("echo 'error: first' >&2; sleep 0.2; echo 'second' >&2; exit 1")
         let forward = try await forward { $0.error?.contains("second") == true }

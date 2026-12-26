@@ -19,6 +19,19 @@ enum AppConstants {
 
     static let projectURL = "https://github.com/jai-bhardwaj/lanternhex"
 
+    /// The one place the app mentions the kit: a line in Settings. No pop-up, no
+    /// badge, and nothing is sent or counted when it is shown or clicked.
+    static let kitLine = """
+        \(appName) is free, and every feature it has today stays free. The setup and safety kit \
+        (US$29, once) has a guide, three access files and a year of email help. AI tools helped \
+        build this app. Apple has not checked it.
+        """
+
+    /// The heading of the kit's section on the project page, and GitHub's link to
+    /// it. Without that section the page opens at its top.
+    static let kitHeading = "\(appName) setup and safety kit: US$29, once"
+    static let kitURL = projectURL + "#lanternhex-setup-and-safety-kit-us29-once"
+
     // Auto-update: release manifest served from the repo via GitHub raw.
     // No CDN / cloud account required — manifest is versioned with the code.
     static let updateManifestURL = "https://raw.githubusercontent.com/jai-bhardwaj/lanternhex/main/release/latest.json"

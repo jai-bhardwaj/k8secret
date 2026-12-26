@@ -173,7 +173,8 @@ struct DeploymentCondition: Hashable {
     let lastTransition: Date?
 }
 
-enum DeploymentStatus { case running, updating, failed, scaled, degraded }
+/// `crashLooping` comes from its pods, which a deployment does not know. See `AppState.status(of:)`.
+enum DeploymentStatus { case running, updating, failed, scaled, degraded, crashLooping }
 
 struct K8sPod: Identifiable, Hashable {
     let id: String
@@ -509,16 +510,22 @@ struct PodMetrics: Hashable {
     var namespace = ""
 
     var totalCPU: String {
-        let total = containers.reduce(0) { $0 + parseCPU($1.cpu) }
-        if total >= 1000 { return String(format: "%.1f", Double(total) / 1000) + " cores" }
-        return "\(total)m"
+        Self.cpuText(cpuMillis)
+    }
+
+    /// One way to write a usage, so the same one reads the same on every screen.
+    static func cpuText(_ millis: Int) -> String {
+        millis >= 1000 ? String(format: "%.1f", Double(millis) / 1000) + " cores" : "\(millis)m"
+    }
+
+    static func memoryText(_ ki: Int) -> String {
+        if ki >= 1024 * 1024 { return String(format: "%.1fGi", Double(ki) / 1024 / 1024) }
+        if ki >= 1024 { return String(format: "%.0fMi", Double(ki) / 1024) }
+        return "\(ki)Ki"
     }
 
     var totalMemory: String {
-        let totalKi = containers.reduce(0) { $0 + parseMem($1.memory) }
-        if totalKi >= 1024 * 1024 { return String(format: "%.1fGi", Double(totalKi) / 1024 / 1024) }
-        if totalKi >= 1024 { return String(format: "%.0fMi", Double(totalKi) / 1024) }
-        return "\(totalKi)Ki"
+        Self.memoryText(memoryKi)
     }
 
     var cpuMillis: Int {

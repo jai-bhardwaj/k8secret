@@ -78,13 +78,19 @@ struct OverviewView: View {
         return out
     }
 
-    private var topCPU: [(pod: K8sPod, cpu: Int)] {
+    /// The pods using most CPU now; empty where the cluster doesn't measure.
+    static func topCPU(pods: [K8sPod], readings: [String: PodMetrics]) -> [(pod: K8sPod, cpu: Int)] {
         pods.compactMap { pod in
-            state.metrics(for: pod).map { (pod, $0.cpuMillis) }
+            readings[pod.id].map { (pod, $0.cpuMillis) }
         }
-        .sorted { $0.1 > $1.1 }
+        .filter { $0.1 > 0 }
+        .sorted { ($1.1, $0.0.id) < ($0.1, $1.0.id) } // equal ones must not swap places
         .prefix(5)
         .map { $0 }
+    }
+
+    private var topCPU: [(pod: K8sPod, cpu: Int)] {
+        Self.topCPU(pods: pods, readings: state.overviewPodMetrics)
     }
 
     /// Cluster health as one number: ready deployments and running pods as a
@@ -375,7 +381,7 @@ struct OverviewView: View {
                 Text(verbatim: ResourceNameText.wrappable(pod.name))
                     .font(.system(size: 11, design: .monospaced))
                     .resourceName(pod.name)
-                MetricChip(icon: "cpu", text: "\(cpu)m", hue: Theme.cpu)
+                MetricChip(icon: "cpu", text: PodMetrics.cpuText(cpu), hue: Theme.cpu)
                 Spacer()
                 NamespaceBadge(name: pod.namespace)
             }

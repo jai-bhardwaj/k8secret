@@ -838,6 +838,7 @@ final class AppState {
         clusterEventsError = nil
         overviewDeployments = []
         overviewPods = []
+        overviewPodMetrics = [:]
         overviewDeploymentsError = nil
         overviewPodsError = nil
         overviewErrorDetail = nil
@@ -970,6 +971,7 @@ final class AppState {
     private func reloadSingleNamespaceScreens() async {
         overviewDeployments = []
         overviewPods = []
+        overviewPodMetrics = [:]
         overviewDeploymentsError = nil
         overviewPodsError = nil
         overviewErrorDetail = nil
@@ -1447,7 +1449,14 @@ final class AppState {
         }
         setIfChanged(\.overviewErrorDetail, details.isEmpty ? nil : details.joined(separator: "\n\n"))
         setIfChanged(\.overviewLoaded, true)
-        if selectedDestination == .overview { lastUpdated = Date() }
+        guard selectedDestination == .overview else { return }
+        lastUpdated = Date()
+
+        // Last, so that a slow or missing metrics-server holds up nothing. No
+        // reading means no "Top CPU", rather than an old one.
+        let readings = try? await client.getPodMetrics(namespace: only)
+        guard attempt == connectAttempt, only == onlyNamespace else { return }
+        setIfChanged(\.overviewPodMetrics, Self.byPod(readings ?? []))
     }
 
     /// A few words for why a read failed, fit for a sentence; the API's full
@@ -1474,6 +1483,9 @@ final class AppState {
 
     var overviewDeployments: [K8sDeployment] = []
     var overviewPods: [K8sPod] = []
+    /// Readings for `overviewPods`. `podMetrics` belongs to the Pods and Deployments
+    /// screens and is empty here, which is why "Top CPU" never appeared.
+    var overviewPodMetrics: [String: PodMetrics] = [:]
     /// Why the last Overview read of each list failed; nil when it succeeded.
     /// The arrays above keep their last good value (the ⌘K palette uses them),
     /// but the Overview must not score health from a list it could not read.
@@ -2188,8 +2200,8 @@ final class AppState {
             if clusterCPUPercent != m.cpuPercent { clusterCPUPercent = m.cpuPercent }
             if clusterMemPercent != m.memPercent { clusterMemPercent = m.memPercent }
 
-            let cpuUsed = formatCPU(m.cpuUsed), cpuTotal = formatCPU(m.cpuTotal)
-            let memUsed = formatMem(m.memUsedKi), memTotal = formatMem(m.memTotalKi)
+            let cpuUsed = PodMetrics.cpuText(m.cpuUsed), cpuTotal = PodMetrics.cpuText(m.cpuTotal)
+            let memUsed = PodMetrics.memoryText(m.memUsedKi), memTotal = PodMetrics.memoryText(m.memTotalKi)
             if clusterCPUUsed != cpuUsed { clusterCPUUsed = cpuUsed }
             if clusterCPUTotal != cpuTotal { clusterCPUTotal = cpuTotal }
             if clusterMemUsed != memUsed { clusterMemUsed = memUsed }
@@ -2213,17 +2225,6 @@ final class AppState {
                 await self.loadClusterMetrics()
             }
         }
-    }
-
-    private func formatCPU(_ millis: Int) -> String {
-        if millis >= 1000 { return String(format: "%.1f cores", Double(millis) / 1000) }
-        return "\(millis)m"
-    }
-
-    private func formatMem(_ ki: Int) -> String {
-        if ki >= 1024 * 1024 { return String(format: "%.1fGi", Double(ki) / 1024 / 1024) }
-        if ki >= 1024 { return String(format: "%.0fMi", Double(ki) / 1024) }
-        return "\(ki)Ki"
     }
 
     func restartDeployment(_ dep: K8sDeployment) async {
@@ -2263,9 +2264,20 @@ final class AppState {
         guard !ms.isEmpty else { return nil }
         let millis = ms.reduce(0) { $0 + $1.cpuMillis }
         let ki = ms.reduce(0) { $0 + $1.memoryKi }
-        let cpu = millis >= 1000 ? String(format: "%.1f cores", Double(millis) / 1000) : "\(millis)m"
-        let mem = ki >= 1024 * 1024 ? String(format: "%.1fGi", Double(ki) / 1_048_576) : "\(ki / 1024)Mi"
-        return (cpu, mem)
+        return (PodMetrics.cpuText(millis), PodMetrics.memoryText(ki))
+    }
+
+    /// The deployment's state as the Overview tells it: one whose pods keep
+    /// crashing is not "rolling", however long that lasts. A rollout Kubernetes
+    /// itself calls failed stays "failed", which says more.
+    func status(of dep: K8sDeployment) -> DeploymentStatus {
+        let status = dep.status
+        guard status == .updating || status == .degraded, crashingPods(of: dep) > 0 else { return status }
+        return .crashLooping
+    }
+
+    func crashingPods(of dep: K8sDeployment) -> Int {
+        pods(of: dep).filter(\.isRestartLooping).count
     }
 
     /// "100m · 256Mi  /  500m · 512Mi per pod" from the first pod's first
@@ -2658,12 +2670,15 @@ final class AppState {
         guard hasChanges, let secret = selectedSecret else { return }
 
         var parts: [String] = []
-        if !additions.isEmpty { parts.append("add \(additions.count)") }
-        if !modifications.isEmpty { parts.append("change \(modifications.count)") }
-        if !deletions.isEmpty { parts.append("delete \(deletions.count)") }
-        let summary = parts.joined(separator: ", ")
+        for (what, count) in [("add", additions.count), ("change", modifications.count), ("delete", deletions.count)]
+        where count > 0 {
+            parts.append("\(what) \(count) key\(count == 1 ? "" : "s")")
+        }
+        // "add 1 key, change 2 keys and delete 1 key"
+        let summary = [parts.dropLast().joined(separator: ", "), parts.last ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " and ")
 
-        var message = "This will \(summary) key\(changeCount == 1 ? "" : "s") in \(secret.name) in \(secret.namespace)."
+        var message = "This will \(summary) in \(secret.name) in \(secret.namespace)."
         if !deletions.isEmpty {
             message += "\n\nDeleted keys can't be recovered: \(deletions.sorted().joined(separator: ", "))."
         }

@@ -443,6 +443,8 @@ struct EmptyPane: View {
     let icon: String
     let title: String
     let message: String
+    /// Shows "Try Again" under the message.
+    var retry: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 9) {
@@ -456,10 +458,30 @@ struct EmptyPane: View {
                 .foregroundStyle(Theme.text2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
+            if let retry {
+                Button("Try Again", action: retry)
+                    .buttonStyle(Theme.SoftPill())
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(20)
         .background(Theme.panel)
+    }
+}
+
+/// In place of a list that could not be read: which one, where, why, and a way
+/// to ask again. Rights are often given while the refusal is on screen.
+struct UnreadableListPane: View {
+    @Environment(AppState.self) private var state
+    let type: ResourceType
+    let reason: String
+
+    var body: some View {
+        EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read \(type.rawValue)",
+                  message: "In \(state.namespaceScopeName): \(reason).") {
+            Task { await state.refreshCurrentDestination() }
+        }
     }
 }
 
@@ -551,11 +573,14 @@ struct RolloutBanner: View {
     /// banner then says so, in the error color, instead of a percentage that
     /// reads as "still going" (a stuck rollout used to sit at "0%" for ever).
     var failure: String? = nil
+    /// Pods of it that keep crashing. "Rolling out, 0%" is then not the news.
+    var crashing = 0
     var onDismiss: (() -> Void)? = nil
     @Environment(\.clusterAccent) private var clusterAccent
 
     private var fraction: Double { total > 0 ? Double(ready) / Double(total) : 0 }
-    private var accent: Color { failure == nil ? clusterAccent : Theme.bad }
+    private var accent: Color { failure == nil && crashing == 0 ? clusterAccent : Theme.bad }
+    private var crashText: String { "\(crashing) pod\(crashing == 1 ? "" : "s") crash-looping" }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -565,6 +590,8 @@ struct RolloutBanner: View {
             Group {
                 if let failure {
                     Text(name).bold() + Text(" rollout failed — \(ready) of \(total) replicas ready. \(failure)")
+                } else if crashing > 0 {
+                    Text(name).bold() + Text(" — \(crashText), \(ready) of \(total) replicas ready")
                 } else {
                     Text(name).bold() + Text(" rolling out — \(ready) of \(total) replicas ready")
                 }
@@ -580,6 +607,8 @@ struct RolloutBanner: View {
             Group {
                 if failure != nil {
                     Text("Failed")
+                } else if crashing > 0 {
+                    Text("Crash-looping")
                 } else {
                     Text("\(Int((fraction * 100).rounded()))%")
                         .contentTransition(.numericText())
@@ -613,7 +642,7 @@ struct RolloutBanner: View {
         .motion(Motion.progress, value: total)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(failure.map { "\(name) rollout failed, \(ready) of \(total) replicas ready. \($0)" }
-                            ?? "\(name) rolling out, \(ready) of \(total) replicas ready")
+                            ?? "\(name) \(crashing > 0 ? crashText : "rolling out"), \(ready) of \(total) replicas ready")
     }
 }
 

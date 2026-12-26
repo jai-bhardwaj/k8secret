@@ -58,8 +58,7 @@ struct ConfigMapsListView: View {
             if state.isInitialLoad {
                 ProgressView()
             } else if let reason = state.listFailure(for: .configmaps) {
-                EmptyPane(icon: "exclamationmark.triangle", title: "Couldn't read ConfigMaps",
-                          message: "In \(state.namespaceScopeName): \(reason).")
+                UnreadableListPane(type: .configmaps, reason: reason)
             } else if state.configMaps.isEmpty {
                 EmptyPane(icon: "slider.horizontal.3", title: "No ConfigMaps",
                           message: state.allNamespaces ? "No configmaps in any namespace." : "No configmaps in this namespace.")
