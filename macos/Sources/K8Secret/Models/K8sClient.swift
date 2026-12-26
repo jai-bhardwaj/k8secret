@@ -780,7 +780,13 @@ actor K8sClient {
         let connection = try currentConnection()
         do {
             let _ = try await request(path: "/api/v1/namespaces?limit=1", on: connection)
-        } catch K8sError.requestFailed(403, _) {
+        } catch K8sError.requestFailed(403, let answer) {
+            // Without a login it accepts, a cluster also says 403, but to
+            // "anonymous". That is a failed login, not a limited one.
+            guard !answer.contains("system:anonymous") else {
+                throw K8sError.authFailed("The cluster did not accept your login and treated you as anonymous. "
+                    + "Check the user for this context in your kubeconfig, or sign in again.")
+            }
             // Refused, but by a cluster that answered and knows the login. Many
             // accounts may work in one namespace and not list them all.
             namespaceListRefused = true

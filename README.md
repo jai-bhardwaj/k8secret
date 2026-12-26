@@ -30,7 +30,7 @@ A health ring and one sentence: how much of the cluster is where it should be. W
 
 ### Deployments — scale in place, watch the rollout
 
-Replica counts, images, conditions, labels and events. The stepper counts from the number shown rather than a stale read; a jump of ±5 or more, and any scale to zero, asks first. A rollout is a ring that fills, not a spinner that spins.
+Replica counts, images, conditions, labels and events. The stepper counts from the number shown rather than a stale read; adding 5 or more, and any scale to zero, asks first. A rollout is a ring that fills, not a spinner that spins.
 
 ![Deployments](docs/screenshots/deployments.png)
 
@@ -107,13 +107,13 @@ shasum -a 256 Lanternhex-*.dmg
 
 ### Why does macOS warn about this app?
 
-Lanternhex ships **ad-hoc signed and not notarized**, and that's a deliberate choice: this is a free, open-source personal project, and notarization requires a paid Apple Developer account. Both installers above remove the quarantine flag after verifying the download, so you won't see a Gatekeeper prompt — but it means you are trusting the checksum chain above rather than Apple's notarization.
+Lanternhex ships **ad-hoc signed and not notarized**, which means Apple has not checked it. Notarization requires a paid Apple Developer account, and this project does not have one. The app is free and open source. Both installers above remove the quarantine flag after verifying the download, so you won't see a Gatekeeper prompt — but it means you are trusting the checksum chain above rather than Apple's notarization.
 
 What stands in for notarization here:
 
 - every release publishes its **SHA-256** in a manifest that lives in this repo, versioned with the code that produced it,
 - the installer, the Homebrew cask, and the in-app updater **all refuse** an artifact that doesn't match it,
-- the entire source is here to read, and [building it yourself](#building-from-source) takes two commands.
+- the entire source is here to read, and you can [build it yourself](#building-from-source).
 
 If you downloaded the `.dmg` by hand and macOS blocks it ("Apple cannot check it for malicious software"), verify the checksum as shown above, then clear the flag yourself:
 
@@ -147,10 +147,15 @@ swift build -c release
 swift test          # unit tests
 ```
 
-The binary lands at `.build/arm64-apple-macosx/release/K8Secret`. To produce a runnable `.app` bundle, copy the binary into `build/Lanternhex.app/Contents/MacOS/k8secret` and ad-hoc sign:
+To make a complete app from it:
 
 ```bash
-codesign --force --sign - build/Lanternhex.app
+APP="$HOME/Applications/Lanternhex.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$(swift build -c release --show-bin-path)/K8Secret" "$APP/Contents/MacOS/k8secret"
+sed -e 's/__VERSION__/0.7.3/g' -e 's/__NAME__/Lanternhex/g' release/Info.plist.template > "$APP/Contents/Info.plist"
+cp release/AppIcon.icns "$APP/Contents/Resources/"
+codesign --force --sign - "$APP"
 ```
 
 A complete release pipeline (DMG creation, version bump, GitHub release upload via `gh` CLI) is in [`macos/release/publish.sh`](macos/release/publish.sh). The public installer + manifest live at the repo root in [`release/`](release/) so they're shared across future platforms.

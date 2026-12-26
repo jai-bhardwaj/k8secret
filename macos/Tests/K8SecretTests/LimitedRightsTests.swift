@@ -46,6 +46,32 @@ final class LimitedRightsTests: FakeClusterTestCase {
         XCTAssertTrue(state.overviewHealthKnown)
     }
 
+    /// A cluster also answers 403 to somebody it doesn't know at all. The name
+    /// in the answer is the difference between a limited login and none.
+    func testARefusedLoginIsNotALimitedOne() async throws {
+        for (user, connects) in [("ada", true), ("system:anonymous", false)] {
+            let cluster = try fake { method, path in
+                path == "/version" ? FakeCluster.openCluster(method, path) : .json(403, [
+                    "kind": "Status", "code": 403, "reason": "Forbidden",
+                    "message": "namespaces is forbidden: User \"\(user)\" cannot list resource \"namespaces\"",
+                ])
+            }
+            try useContexts([("one", cluster.server, "shop")])
+            let client = K8sClient()
+            do {
+                _ = try await client.connect(context: "one")
+                XCTAssertTrue(connects, user)
+                let refused = await client.namespaceListRefused
+                XCTAssertTrue(refused)
+            } catch {
+                XCTAssertFalse(connects, "\(user): \(error)")
+                XCTAssertTrue(error.localizedDescription.contains("did not accept your login"), "\(error)")
+                let refused = await client.namespaceListRefused
+                XCTAssertFalse(refused)
+            }
+        }
+    }
+
     /// "No Deployments" is a claim about the namespace; a refused list is not.
     func testARefusedListIsNotShownAsEmpty() async throws {
         let cluster = try fake { method, path in

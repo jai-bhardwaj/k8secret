@@ -34,7 +34,6 @@ echo "Fetching latest version..."
 MANIFEST="$(curl -fsSL "$MANIFEST_URL")"
 VERSION="$(printf '%s' "$MANIFEST" | json_field version)"
 DMG_URL="$(printf '%s' "$MANIFEST" | json_field url)"
-NOTES="$(printf '%s' "$MANIFEST" | json_field notes)"
 EXPECTED_SHA="$(printf '%s' "$MANIFEST" | json_field sha256)"
 # The manifest names the app from 0.7.3 on; without a name it is an older release.
 APP_NAME="$(printf '%s' "$MANIFEST" | json_field name)"
@@ -61,13 +60,13 @@ if [[ ! "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]; then
 fi
 
 echo "Installing $APP_NAME v$VERSION..."
-[[ -n "$NOTES" ]] && echo "  $NOTES"
 echo ""
 
 # Download DMG
-TMP_DMG="$(mktemp /tmp/app-install-XXXXX.dmg)"
+TMP_DIR="$(mktemp -d)"
+TMP_DMG="$TMP_DIR/app.dmg"
 # shellcheck disable=SC2317  # invoked by the EXIT trap, not called directly
-cleanup() { rm -f "$TMP_DMG"; }
+cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 curl -fSL --progress-bar "$DMG_URL" -o "$TMP_DMG"
 
@@ -111,7 +110,7 @@ if [[ -z "$MOUNT_DIR" || ! -d "$MOUNT_DIR/$APP_NAME.app" ]]; then
     exit 1
 fi
 # shellcheck disable=SC2317  # invoked by the EXIT trap, not called directly
-cleanup() { hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rm -f "$TMP_DMG"; }
+cleanup() { hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rm -rf "$TMP_DIR"; }
 
 # Stage the new version alongside the old one, then swap. The previous install is
 # only removed once the replacement is on disk, so a failure here can't leave the
@@ -152,7 +151,7 @@ fi
 
 # Unmount (also handled by the EXIT trap on any early failure)
 hdiutil detach "$MOUNT_DIR" -quiet
-rm -f "$TMP_DMG"
+rm -rf "$TMP_DIR"
 trap - EXIT
 
 echo ""
