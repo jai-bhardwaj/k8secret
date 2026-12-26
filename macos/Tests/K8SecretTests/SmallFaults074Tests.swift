@@ -87,6 +87,18 @@ final class SmallFaults074Tests: FakeClusterTestCase {
         let scroll = try scrollView(["one", "two"])
         XCTAssertEqual(try XCTUnwrap(scroll.documentView).frame.height, 300, accuracy: 1)
         XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 1)
+
+        // Where the ink is: in the upper half only.
+        let picture = try XCTUnwrap(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds))
+        scroll.cacheDisplay(in: scroll.bounds, to: picture)
+        func inked(_ rows: Range<Int>) -> Bool {
+            rows.contains { y in
+                Set(stride(from: 0, to: picture.pixelsWide * 3 / 4, by: 1).map { picture.colorAt(x: $0, y: y)?.description ?? "" }).count > 1
+            }
+        }
+        let half = picture.pixelsHigh / 2
+        XCTAssertTrue(inked(0..<half), "the lines are at the top")
+        XCTAssertFalse(inked(half..<picture.pixelsHigh), "and not at the foot")
     }
 
     // MARK: - 3. A refused list had no way to ask again
